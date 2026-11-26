@@ -609,11 +609,14 @@ async function persistMessageToChat(targetChatId, payload, recipientUid) {
 
     await addDoc(collection(db, "chats", targetChatId, "messages"), docPayload);
 
+    const isAdminChat = targetChatId === getAdminChatId(currentUser.uid);
     const chatUpdate = {
         lastMessage: getMessagePreview(docPayload),
         lastMessageTime: docPayload.time,
         lastMessageSenderId: currentUser.uid,
         lastMessageMode: docPayload.mode || "data",
+        lastMessageDelivered: isAdminChat,
+        lastMessageRead: false,
         updatedAt: serverTimestamp(),
         updatedAtMs: now
     };
@@ -656,6 +659,8 @@ async function maybeSendAdminAutoReply(userText) {
             lastMessage: reply,
             lastMessageTime: formatTimeShort(now),
             lastMessageSenderId: "admin",
+            lastMessageDelivered: true,
+            lastMessageRead: true,
             updatedAt: serverTimestamp(),
             updatedAtMs: now
         });
@@ -1841,9 +1846,14 @@ async function markMessagesRead(docsToMark) {
             read: true
         }).catch(() => {});
     }
-    updateDoc(doc(db, "chats", chatId), {
+    const chatReadUpdate = {
         [`unreadCount.${currentUser.uid}`]: 0
-    }).catch(() => {});
+    };
+    if (docsToMark.length > 0) {
+        chatReadUpdate.lastMessageDelivered = true;
+        chatReadUpdate.lastMessageRead = true;
+    }
+    updateDoc(doc(db, "chats", chatId), chatReadUpdate).catch(() => {});
 }
 
 function subscribeToChat() {

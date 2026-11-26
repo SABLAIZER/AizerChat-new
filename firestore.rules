@@ -83,6 +83,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'isAdmin', 'pinned', 'participants', 'participantInfo',
           'lastMessage', 'lastMessageTime', 'lastMessageSenderId', 'lastMessageMode',
+          'lastMessageDelivered', 'lastMessageRead',
           'unreadCount', 'favorite', 'group', 'wallpaper',
           'createdAt', 'createdAtMs', 'updatedAt', 'updatedAtMs'
         ])
@@ -101,6 +102,8 @@ service cloud.firestore {
         && (!('lastMessageTime' in data) || (data.lastMessageTime is string && data.lastMessageTime.size() <= 32))
         && (!('lastMessageSenderId' in data) || (data.lastMessageSenderId is string && data.lastMessageSenderId.size() <= 128))
         && (!('lastMessageMode' in data) || data.lastMessageMode in ['data', 'text'])
+        && (!('lastMessageDelivered' in data) || data.lastMessageDelivered is bool)
+        && (!('lastMessageRead' in data) || data.lastMessageRead is bool)
         && (!('wallpaper' in data) || (data.wallpaper is string && data.wallpaper.size() <= 64))
         && (!('createdAtMs' in data) || data.createdAtMs is number)
         && (!('updatedAtMs' in data) || data.updatedAtMs is number);
@@ -269,6 +272,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'lastMessage', 'lastMessageTime', 'lastMessageSenderId', 'lastMessageMode',
+          'lastMessageDelivered', 'lastMessageRead',
           'unreadCount', 'updatedAt', 'updatedAtMs', 'participantInfo', 'favorite', 'pinned', 'wallpaper'
         ]);
       allow delete: if isValidId(chatId)

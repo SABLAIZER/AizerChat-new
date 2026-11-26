@@ -423,7 +423,7 @@ export async function ensureAdminChat(userProfile) {
                 lastMessageTime: formatTimeShort(now),
                 lastMessageSenderId: "admin",
                 lastMessageMode: "data",
-                unreadCount: { [userProfile.uid]: 1 },
+                unreadCount: { [userProfile.uid]: 3 },
                 favorite: true,
                 group: false,
                 createdAt: serverTimestamp(),

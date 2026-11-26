@@ -54,6 +54,12 @@
     </div>
 </div>
 
+<!-- ================= ONLINE NOW ================= -->
+<section id="onlineNowSection" class="onlineNowSection" style="display:none;" aria-label="Online Now">
+    <div class="onlineNowHeader">Online Now</div>
+    <div id="onlineNowList" class="onlineNowRow"></div>
+</section>
+
 <!-- CHAT FILTER -->
 <div class="tabs">
     <button class="active" type="button">All</button>
@@ -122,6 +128,33 @@
         hidden>
     </iframe>
 </section>
+</div>
+
+<!-- LONG-PRESS ACTION SHEET -->
+<div id="chatActionModal" class="homeModalBackdrop" style="display:none;">
+    <div class="homeActionSheet">
+        <div class="homeActionHeader">
+            <strong id="actionSheetTitle">Chat Options</strong>
+            <small id="actionSheetSubtitle"></small>
+        </div>
+        <button id="actionPinBtn" type="button" class="homeActionBtn">📌 Pin Chat</button>
+        <button id="actionMuteBtn" type="button" class="homeActionBtn">🔕 Mute Notifications</button>
+        <button id="actionArchiveBtn" type="button" class="homeActionBtn">📦 Archive Chat</button>
+        <button id="actionDeleteBtn" type="button" class="homeActionBtn danger">🗑 Delete Chat</button>
+        <button id="actionCancelBtn" type="button" class="homeActionBtn cancel">Cancel</button>
+    </div>
+</div>
+
+<!-- DELETE CONFIRMATION MODAL -->
+<div id="deleteChatModal" class="homeModalBackdrop" style="display:none;">
+    <div class="homeDeleteCard">
+        <h3>Delete this chat?</h3>
+        <p id="deleteChatDesc">This will remove the conversation from your chat list.</p>
+        <div class="homeDeleteActions">
+            <button id="cancelDeleteChatBtn" type="button" class="homeDeleteCancel">Cancel</button>
+            <button id="confirmDeleteChatBtn" type="button" class="homeDeleteConfirm">Yes</button>
+        </div>
+    </div>
 </div>
 
 <script src="js/app.js"></script>

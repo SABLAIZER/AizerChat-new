@@ -63,6 +63,8 @@
         "lastMessageTime": { "type": "string", "maxLength": 32 },
         "lastMessageSenderId": { "type": "string", "maxLength": 128 },
         "lastMessageMode": { "type": "string", "enum": ["data", "text"] },
+        "lastMessageDelivered": { "type": "boolean" },
+        "lastMessageRead": { "type": "boolean" },
         "unreadCount": { "type": "object" },
         "favorite": { "type": "boolean" },
         "group": { "type": "boolean" },
