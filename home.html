@@ -15,11 +15,16 @@
 <!-- ================= HEADER ================= -->
 <div class="app">
 <div class="homeSidebar">
-<div class="homeScrollArea" id="homeScrollArea">
 <header class="app-header glass">
     <div class="header-top-row">
         <div class="header-left">
             <h1>AizerChat</h1>
+            <div id="headerMiniOnline" class="headerMiniOnline" aria-hidden="true">
+                <div id="miniOnlineAvatars" class="miniOnlineAvatars"></div>
+                <button id="miniOnlineExpandBtn" class="miniOnlineLabelBtn" type="button" title="Show all online people">
+                    3 Online
+                </button>
+            </div>
         </div>
 
         <div class="header-right">
@@ -43,7 +48,13 @@
     </div>
 </header>
 
-<!-- ================= SEARCH ================= -->
+<!-- ================= ONLINE NOW (SHRINKS TO HEADER ON SCROLL) ================= -->
+<section id="onlineNowSection" class="onlineNowSection" style="display:none;" aria-label="Online Now">
+    <div class="onlineNowHeader">Online Now</div>
+    <div id="onlineNowList" class="onlineNowRow"></div>
+</section>
+
+<!-- ================= SEARCH (ALWAYS VISIBLE) ================= -->
 <div class="searchBox">
     <div class="searchContainer">
         <span class="searchIcon">⌕</span>
@@ -54,13 +65,7 @@
     </div>
 </div>
 
-<!-- ================= ONLINE NOW ================= -->
-<section id="onlineNowSection" class="onlineNowSection" style="display:none;" aria-label="Online Now">
-    <div class="onlineNowHeader">Online Now</div>
-    <div id="onlineNowList" class="onlineNowRow"></div>
-</section>
-
-<!-- CHAT FILTER -->
+<!-- CHAT FILTER (ALWAYS VISIBLE) -->
 <div class="tabs">
     <button class="active" type="button">All</button>
     <button type="button">Unread</button>
@@ -68,6 +73,7 @@
     <button type="button">Groups</button>
 </div>
 
+<div class="homeScrollArea" id="homeScrollArea">
 <!-- ================= CHAT LIST ================= -->
 <div id="chatList">
     <!-- Real Firestore chats load here -->

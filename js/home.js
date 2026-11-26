@@ -39,6 +39,8 @@ let showArchivedSection = false;
 let activeActionChat = null;
 let pendingDeleteChat = null;
 let openSwipeWrapper = null;
+let isOnlineMiniMode = false;
+let ignoreScrollCollapseUntil = 0;
 
 const ONLINE_FRIENDS_CATALOG = [
     { slug: "kwame", name: "Kwame", username: "@kwame", phone: "+233 24 410 2211", serialCode: "AIZER-4102", color: "#2563EB", greeting: "Chale! Are you on Data or SMS mode today?" },
@@ -268,9 +270,24 @@ function renderMessageTicksHTML(chat) {
     return `<span class="listTick sent" title="Sent">✓</span>`;
 }
 
+function setOnlineMiniMode(mini) {
+    const nextState = Boolean(mini);
+    if (isOnlineMiniMode === nextState) return;
+    isOnlineMiniMode = nextState;
+    document.body.classList.toggle("online-mini", nextState);
+
+    const miniContainer = document.getElementById("headerMiniOnline");
+    if (miniContainer) {
+        miniContainer.setAttribute("aria-hidden", nextState ? "false" : "true");
+    }
+}
+
 function renderOnlineNowRow() {
     const section = document.getElementById("onlineNowSection");
     const listEl = document.getElementById("onlineNowList");
+    const miniContainer = document.getElementById("headerMiniOnline");
+    const miniAvatarsEl = document.getElementById("miniOnlineAvatars");
+    const miniExpandBtn = document.getElementById("miniOnlineExpandBtn");
     if (!section || !listEl) return;
 
     const friendsToShow = [];
@@ -305,7 +322,7 @@ function renderOnlineNowRow() {
         });
     });
 
-    // Add Online Now dummy friends requested (Kwame, Ama, Yaw, Efua, Kojo)
+    // Add Online Now dummy friends (Kwame, Ama, Yaw, Efua, Kojo)
     ONLINE_FRIENDS_CATALOG.forEach((friend) => {
         const lower = friend.name.toLowerCase();
         if (seenNames.has(lower)) return;
@@ -322,12 +339,14 @@ function renderOnlineNowRow() {
 
     if (friendsToShow.length === 0) {
         section.style.display = "none";
+        if (miniContainer) miniContainer.style.display = "none";
         return;
     }
 
     section.style.display = "block";
-    listEl.innerHTML = "";
+    if (miniContainer) miniContainer.style.display = "inline-flex";
 
+    listEl.innerHTML = "";
     friendsToShow.forEach((item) => {
         const chip = document.createElement("button");
         chip.type = "button";
@@ -348,6 +367,92 @@ function renderOnlineNowRow() {
 
         listEl.appendChild(chip);
     });
+
+    // Render 3 overlapping 32px mini avatars in the header for scrolled state
+    if (miniAvatarsEl) {
+        miniAvatarsEl.innerHTML = "";
+        const miniList = friendsToShow.slice(0, 3);
+        miniList.forEach((item, index) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "miniOnlineAvatarBtn";
+            btn.style.zIndex = String(3 - index);
+            btn.title = `Chat with ${item.name}`;
+            btn.innerHTML = `
+                ${buildAvatarHTML(item.name, item.photo, item.isAdmin, "miniSize")}
+                <span class="miniOnlineDot"></span>
+            `;
+            btn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                openOnlineFriend(item);
+            });
+            miniAvatarsEl.appendChild(btn);
+        });
+
+        if (miniExpandBtn) {
+            miniExpandBtn.textContent = `${miniList.length} Online`;
+        }
+    }
+}
+
+function setupOnlineScrollBehavior() {
+    const scrollArea = document.getElementById("homeScrollArea");
+    const expandBtn = document.getElementById("miniOnlineExpandBtn");
+    if (!scrollArea) return;
+
+    let touchStartX = 0;
+    let touchStartY = 0;
+
+    scrollArea.addEventListener("scroll", () => {
+        if (Date.now() < ignoreScrollCollapseUntil) return;
+        const y = scrollArea.scrollTop;
+        if (y > 16 && !isOnlineMiniMode) {
+            setOnlineMiniMode(true);
+        } else if (y <= 4 && isOnlineMiniMode) {
+            setOnlineMiniMode(false);
+        }
+    }, { passive: true });
+
+    scrollArea.addEventListener("wheel", (e) => {
+        if (e.deltaY > 14 && !isOnlineMiniMode) {
+            setOnlineMiniMode(true);
+        } else if (e.deltaY < -14 && scrollArea.scrollTop <= 4 && isOnlineMiniMode) {
+            setOnlineMiniMode(false);
+        }
+    }, { passive: true });
+
+    scrollArea.addEventListener("touchstart", (e) => {
+        if (e.touches.length !== 1) return;
+        touchStartX = e.touches[0].clientX;
+        touchStartY = e.touches[0].clientY;
+    }, { passive: true });
+
+    scrollArea.addEventListener("touchmove", (e) => {
+        if (e.touches.length !== 1 || Date.now() < ignoreScrollCollapseUntil) return;
+        const dx = e.touches[0].clientX - touchStartX;
+        const dy = e.touches[0].clientY - touchStartY;
+
+        if (Math.abs(dy) <= Math.abs(dx) * 1.35) return;
+
+        // Finger drags up -> scrolling down -> shrink to mini row
+        if (dy < -22 && !isOnlineMiniMode) {
+            setOnlineMiniMode(true);
+        } else if (dy > 26 && scrollArea.scrollTop <= 2 && isOnlineMiniMode) {
+            // Finger pulls down at top -> expand back to full row
+            setOnlineMiniMode(false);
+        }
+    }, { passive: true });
+
+    if (expandBtn) {
+        expandBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            ignoreScrollCollapseUntil = Date.now() + 450;
+            setOnlineMiniMode(false);
+            if (scrollArea.scrollTop > 0) {
+                scrollArea.scrollTo({ top: 0, behavior: "smooth" });
+            }
+        });
+    }
 }
 
 async function openOnlineFriend(item) {
@@ -1065,6 +1170,7 @@ async function initializeHome() {
     setupHomeTabs();
     setupHomeSearch();
     setupHomeModals();
+    setupOnlineScrollBehavior();
 
     // Re-filter and re-render badges/online colors when Data/Text or Theme toggles
     const modePill = document.getElementById("mode-pill");
