@@ -1,0 +1,178 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Authenticated user account, profile, and SMS quota tracking (owner-private)",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "email": { "type": "string", "format": "email", "maxLength": 120 },
+        "username": { "type": "string", "minLength": 4, "maxLength": 21 },
+        "usernameLower": { "type": "string", "minLength": 4, "maxLength": 21 },
+        "serialCode": { "type": "string", "maxLength": 24 },
+        "photo": { "type": "string", "maxLength": 900000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdAtMs": { "type": "number" },
+        "smsFreeDate": { "type": "string", "maxLength": 16 },
+        "smsFreeUsedToday": { "type": "number" },
+        "smsPaidBalance": { "type": "number" }
+      },
+      "required": ["uid", "name", "email", "username", "usernameLower", "serialCode"]
+    },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Unique @username reservation and login/friend lookup",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "name": { "type": "string", "maxLength": 60 },
+        "email": { "type": "string", "format": "email", "maxLength": 120 },
+        "username": { "type": "string", "maxLength": 21 },
+        "serialCode": { "type": "string", "maxLength": 24 },
+        "photo": { "type": "string", "maxLength": 900000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username"]
+    },
+    "SerialCodeReservation": {
+      "title": "SerialCodeReservation",
+      "description": "Unique AIZER-XXXX serial code reservation and public lookup entry",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "name": { "type": "string", "maxLength": 60 },
+        "username": { "type": "string", "maxLength": 21 },
+        "serialCode": { "type": "string", "maxLength": 24 },
+        "photo": { "type": "string", "maxLength": 900000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "serialCode"]
+    },
+    "Chat": {
+      "title": "Chat",
+      "description": "1-on-1 or Admin chat thread metadata",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "isAdmin": { "type": "boolean" },
+        "pinned": { "type": "boolean" },
+        "participants": { "type": "array" },
+        "participantInfo": { "type": "object" },
+        "lastMessage": { "type": "string", "maxLength": 1000 },
+        "lastMessageTime": { "type": "string", "maxLength": 32 },
+        "lastMessageSenderId": { "type": "string", "maxLength": 128 },
+        "lastMessageMode": { "type": "string", "enum": ["data", "text"] },
+        "unreadCount": { "type": "object" },
+        "favorite": { "type": "boolean" },
+        "group": { "type": "boolean" },
+        "wallpaper": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdAtMs": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedAtMs": { "type": "number" }
+      },
+      "required": ["id", "participants"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Real-time chat message in Data or SMS mode",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 80 },
+        "type": { "type": "string", "enum": ["text", "image", "audio", "file", "viewOnce", "viewonce"] },
+        "text": { "type": "string", "maxLength": 4000 },
+        "image": { "type": "string", "maxLength": 950000 },
+        "audio": { "type": "string", "maxLength": 950000 },
+        "audioDuration": { "type": "number" },
+        "duration": { "type": "string", "maxLength": 32 },
+        "fileData": { "type": "string", "maxLength": 950000 },
+        "fileName": { "type": "string", "maxLength": 200 },
+        "fileSize": { "type": "string", "maxLength": 40 },
+        "mode": { "type": "string", "enum": ["data", "text"] },
+        "time": { "type": "string", "maxLength": 32 },
+        "date": { "type": "string", "maxLength": 32 },
+        "delivered": { "type": "boolean" },
+        "read": { "type": "boolean" },
+        "opened": { "type": "boolean" },
+        "forwarded": { "type": "boolean" },
+        "edited": { "type": "boolean" },
+        "editedAt": { "type": "string", "maxLength": 32 },
+        "replyTo": { "type": "string", "maxLength": 128 },
+        "replyText": { "type": "string", "maxLength": 1000 },
+        "reactions": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdAtMs": { "type": "number" }
+      },
+      "required": ["senderId", "type", "mode", "createdAtMs"]
+    },
+    "Status": {
+      "title": "Status",
+      "description": "24-hour DayView photo or text story",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 80 },
+        "username": { "type": "string", "maxLength": 32 },
+        "userPhoto": { "type": "string", "maxLength": 900000 },
+        "text": { "type": "string", "maxLength": 500 },
+        "image": { "type": "string", "maxLength": 950000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdAtMs": { "type": "number" },
+        "expiresAtMs": { "type": "number" }
+      },
+      "required": ["uid", "createdAtMs", "expiresAtMs"]
+    },
+    "Call": {
+      "title": "Call",
+      "description": "Voice or video call log between two participants",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string", "maxLength": 256 },
+        "participants": { "type": "array" },
+        "callerId": { "type": "string", "maxLength": 128 },
+        "callerName": { "type": "string", "maxLength": 80 },
+        "callerPhoto": { "type": "string", "maxLength": 900000 },
+        "receiverId": { "type": "string", "maxLength": 128 },
+        "receiverName": { "type": "string", "maxLength": 80 },
+        "receiverPhoto": { "type": "string", "maxLength": 900000 },
+        "callType": { "type": "string", "enum": ["voice", "video"] },
+        "status": { "type": "string", "enum": ["outgoing", "incoming", "missed", "completed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdAtMs": { "type": "number" }
+      },
+      "required": ["participants", "callerId", "receiverId", "callType", "createdAtMs"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Owner-private user profile and SMS quota state"
+    },
+    "/usernames/{usernameBody}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "Unique username reservation and public friend lookup"
+    },
+    "/serialCodes/{serialCode}": {
+      "schema": { "$ref": "#/entities/SerialCodeReservation" },
+      "description": "Unique serial code reservation and public friend lookup"
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/Chat" },
+      "description": "Real-time chat thread between participants or Admin"
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Messages belonging to a chat thread"
+    },
+    "/statuses/{statusId}": {
+      "schema": { "$ref": "#/entities/Status" },
+      "description": "24-hour DayView status updates"
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/Call" },
+      "description": "Call history entries visible to participants"
+    }
+  }
+}

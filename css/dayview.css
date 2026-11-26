@@ -1,0 +1,571 @@
+.app{
+
+max-width:430px;
+
+height:100vh;
+
+margin:auto;
+
+position:relative;
+
+overflow:hidden;
+
+}
+
+.dayView{
+
+height:100vh;
+
+display:flex;
+
+flex-direction:column;
+
+background:var(--bg);
+
+overflow:hidden;
+
+}
+
+.progressBar{
+
+height:4px;
+
+background:#333;
+
+}
+
+#progress{
+
+height:100%;
+
+width:0;
+
+background:var(--primary);
+
+}
+
+.dayHeader{
+
+display:flex;
+
+align-items:center;
+
+gap:15px;
+
+padding:15px;
+
+position:absolute;
+
+top:0;
+
+left:0;
+
+width:100%;
+
+z-index:10;
+
+background:linear-gradient(
+180deg,
+rgba(0,0,0,.6),
+transparent
+);
+
+}
+
+.dayUser{
+
+display:flex;
+
+align-items:center;
+
+gap:12px;
+
+}
+
+.dayUser img{
+
+width:45px;
+
+height:45px;
+
+border-radius:50%;
+
+}
+
+.dayContent{
+
+flex:1;
+
+display:flex;
+
+justify-content:center;
+
+align-items:center;
+
+flex-direction:column;
+
+padding:20px;
+
+}
+
+#dayImage{
+
+max-width:100%;
+
+max-height:70vh;
+
+border-radius:20px;
+
+}
+
+#dayText{
+
+font-size:22px;
+
+text-align:center;
+
+}
+
+/* ==========================
+DAY REPLY BOX
+========================== */
+
+.dayBottom{
+
+position:absolute;
+
+bottom:95px; /* leaves space for bottom nav */
+
+left:12px;
+
+width:calc(100% - 24px);
+
+display:flex;
+
+align-items:center;
+
+gap:10px;
+
+padding:8px;
+
+background:rgba(255,255,255,.08);
+
+backdrop-filter:blur(20px);
+-webkit-backdrop-filter:blur(20px);
+
+border:1px solid var(--line);
+
+border-radius:30px;
+
+z-index:900;
+
+}
+
+
+.dayBottom input{
+
+flex:1;
+
+height:45px;
+
+border:none;
+
+outline:none;
+
+border-radius:25px;
+
+padding:0 18px;
+
+background:rgba(255,255,255,.12);
+
+color:var(--text);
+
+font-size:15px;
+
+}
+
+
+.dayBottom input::placeholder{
+
+color:#aaa;
+
+}
+
+
+
+.dayBottom button{
+
+width:45px;
+
+height:45px;
+
+border:none;
+
+border-radius:50%;
+
+background:var(--primary);
+
+color:var(--text);
+
+font-size:20px;
+
+display:flex;
+
+align-items:center;
+
+justify-content:center;
+
+cursor:pointer;
+
+box-shadow:0 0 15px var(--primary-glow);
+
+}
+
+#closeDay{
+
+width:40px;
+height:40px;
+
+border:none;
+border-radius:50%;
+
+background:rgba(255,255,255,.15);
+
+color:var(--text);
+
+font-size:20px;
+
+backdrop-filter:blur(15px);
+
+cursor:pointer;
+
+}
+
+/* =========================================================
+   FLOATING BOTTOM NAV
+   ========================================================= */
+
+.bottomNav {
+
+    position: fixed;
+
+    left: 50%;
+
+    transform: translateX(-50%);
+
+    bottom: 15px;
+
+    width: min(420px, calc(100% - 24px));
+
+    height: 70px;
+
+    display: flex;
+
+    justify-content: space-around;
+
+    align-items: center;
+
+    background: rgba(255,255,255,.08);
+
+    backdrop-filter: blur(25px);
+    -webkit-backdrop-filter: blur(25px);
+
+    border-radius: 25px;
+
+    border: 1px solid rgba(255,255,255,.10);
+
+    box-shadow:
+        0 10px 35px rgba(0,0,0,.25);
+
+    z-index: 1000;
+}
+
+.bottomNav button {
+
+    flex: 1;
+
+    height: 100%;
+
+    background: none;
+
+    border: none;
+
+    display: flex;
+
+    flex-direction: column;
+
+    justify-content: center;
+
+    align-items: center;
+
+    gap: 3px;
+
+    color: var(--sub);
+
+    cursor: pointer;
+
+    transition:
+        color .25s ease,
+        transform .2s ease;
+}
+
+.bottomNav button span {
+    font-size: 10px;
+}
+
+.bottomNav button.active{
+    color:var(--primary);
+    transform:translateY(-4px);
+
+    filter:drop-shadow(0 0 8px var(--primary-glow));
+
+    transition:
+        color .3s ease,
+        filter .3s ease,
+        transform .2s ease;
+}
+
+.dayUser img{
+    object-fit:cover;
+}
+
+.dayHeaderActions{
+    margin-left:auto;
+    display:flex;
+    align-items:center;
+    gap:8px;
+}
+
+.dayActionBtn{
+    width:40px;
+    height:40px;
+    border:none;
+    border-radius:50%;
+    background:rgba(255,255,255,.18);
+    color:var(--text);
+    font-size:20px;
+    font-weight:700;
+    backdrop-filter:blur(15px);
+    -webkit-backdrop-filter:blur(15px);
+    cursor:pointer;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+}
+
+.dayContent{
+    gap:14px;
+    padding-top:80px;
+    padding-bottom:160px;
+}
+
+#dayImage{
+    object-fit:contain;
+    max-height:58vh;
+}
+
+.dayEmptyState{
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    text-align:center;
+    gap:12px;
+    max-width:300px;
+    padding:28px 22px;
+    border-radius:24px;
+    background:rgba(255,255,255,.07);
+    border:1px solid rgba(255,255,255,.12);
+    backdrop-filter:blur(20px);
+}
+
+.dayEmptyIcon{
+    font-size:36px;
+}
+
+.dayEmptyState h3{
+    color:var(--text);
+    font-size:18px;
+}
+
+.dayEmptyState p{
+    color:var(--sub);
+    font-size:13px;
+    line-height:1.45;
+}
+
+.dayPrimaryBtn{
+    border:none;
+    border-radius:16px;
+    padding:11px 18px;
+    background:var(--primary);
+    color:#fff;
+    font-size:14px;
+    font-weight:600;
+    cursor:pointer;
+    box-shadow:0 4px 16px var(--primary-glow);
+}
+
+.daySecondaryBtn{
+    border:1px solid rgba(255,255,255,.16);
+    border-radius:16px;
+    padding:11px 14px;
+    background:rgba(255,255,255,.08);
+    color:var(--text);
+    font-size:13px;
+    font-weight:600;
+    cursor:pointer;
+    display:inline-flex;
+    align-items:center;
+    gap:6px;
+}
+
+.dayModalBackdrop{
+    position:fixed;
+    inset:0;
+    background:rgba(0,0,0,.72);
+    backdrop-filter:blur(10px);
+    -webkit-backdrop-filter:blur(10px);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    padding:18px;
+    z-index:2000;
+}
+
+.dayModalCard{
+    width:min(390px, 100%);
+    background:#151d24;
+    border:1px solid rgba(255,255,255,.14);
+    border-radius:24px;
+    padding:18px;
+    display:flex;
+    flex-direction:column;
+    gap:14px;
+    box-shadow:0 20px 50px rgba(0,0,0,.45);
+}
+
+.dayModalTop{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+}
+
+.dayModalTop h3{
+    color:var(--text);
+    font-size:17px;
+}
+
+.dayModalClose{
+    width:32px;
+    height:32px;
+    border:none;
+    border-radius:50%;
+    background:rgba(255,255,255,.12);
+    color:var(--text);
+    cursor:pointer;
+}
+
+#statusTextInput{
+    width:100%;
+    border:1px solid rgba(255,255,255,.14);
+    border-radius:16px;
+    padding:12px 14px;
+    background:rgba(255,255,255,.06);
+    color:var(--text);
+    font-size:15px;
+    resize:none;
+    outline:none;
+    font-family:inherit;
+}
+
+.dayImagePreviewWrap{
+    position:relative;
+    border-radius:16px;
+    overflow:hidden;
+    max-height:220px;
+}
+
+.dayImagePreviewWrap img{
+    width:100%;
+    max-height:220px;
+    object-fit:cover;
+    display:block;
+}
+
+.dayImagePreviewWrap button{
+    position:absolute;
+    top:8px;
+    right:8px;
+    width:30px;
+    height:30px;
+    border:none;
+    border-radius:50%;
+    background:rgba(0,0,0,.65);
+    color:#fff;
+    cursor:pointer;
+}
+
+.dayModalActions{
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    gap:10px;
+}
+
+body.light-mode .dayView{
+    background:#F5F7FB;
+    color:#111B21;
+}
+
+body.light-mode .progressBar{
+    background:#E5E7EB;
+}
+
+body.light-mode .dayHeader{
+    background:linear-gradient(180deg, rgba(245,247,251,.92), transparent);
+}
+
+body.light-mode #closeDay,
+body.light-mode .dayActionBtn,
+body.light-mode .dayModalClose{
+    background:#EEF1F5;
+    color:#111B21;
+}
+
+body.light-mode .dayBottom{
+    background:rgba(255,255,255,.92);
+    border-color:#E5E7EB;
+}
+
+body.light-mode .dayBottom input{
+    background:#EEF1F5;
+    color:#111B21;
+}
+
+body.light-mode .dayBottom input::placeholder{
+    color:#6B7280;
+}
+
+body.light-mode .dayModalCard{
+    background:#fff;
+    border-color:#E5E7EB;
+}
+
+body.light-mode .dayModalCard h3,
+body.light-mode .dayEmptyState h3{
+    color:#111B21;
+}
+
+body.light-mode #statusTextInput{
+    background:#F3F4F6;
+    border-color:#D1D5DB;
+    color:#111B21;
+}
+
+body.light-mode .dayEmptyState{
+    background:rgba(255,255,255,.9);
+    border-color:#E5E7EB;
+}
+
+
+

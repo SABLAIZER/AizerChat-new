@@ -1,0 +1,1989 @@
+// =========================================================
+// AIZERCHAT — REAL-TIME FIRESTORE CHAT SYSTEM
+// 2-Phone Instant Sync + Ticks (Sent/Delivered/Read)
+// Data Mode (Blue) + SMS Mode (Green: 10 free/day, 1₵ = 30 SMS)
+// Text + Photo + Voice + File + View Once + Reply + React + Forward
+// =========================================================
+
+import {
+    db,
+    collection,
+    doc,
+    getDoc,
+    getDocs,
+    addDoc,
+    updateDoc,
+    deleteDoc,
+    query,
+    where,
+    orderBy,
+    onSnapshot,
+    serverTimestamp,
+    increment,
+    requireAuth,
+    OperationType,
+    handleFirestoreError,
+    registerSnapshotCleanup,
+    getAdminChatId,
+    formatTimeShort,
+    getDateLabelFromMs,
+    escapeHTML,
+    showToast,
+    getSmsQuota,
+    consumeSmsCredit,
+    buySmsBundle,
+    compressImageFile,
+    ADMIN_CHAT_NAME,
+    ADMIN_USERNAME,
+    ADMIN_PHOTO
+} from "./aizer-core.js";
+
+// =========================================================
+// ELEMENTS
+// =========================================================
+const messagesEl = document.getElementById("messages");
+const messageInput = document.getElementById("messageInput");
+const sendBtn = document.getElementById("sendBtn");
+const backBtn = document.getElementById("backBtn");
+const contactNameBox = document.getElementById("contactName");
+const contactStatus = document.getElementById("contactStatus");
+const contactAvatar = document.getElementById("contactAvatar");
+const contactProfileBtn = document.getElementById("contactProfileBtn");
+
+const attachBtn = document.getElementById("attachBtn");
+const attachMenu = document.getElementById("attachMenu");
+const galleryBtn = document.getElementById("galleryBtn");
+const galleryInput = document.getElementById("galleryInput");
+const fileBtn = document.getElementById("fileBtn");
+const fileInput = document.getElementById("fileInput");
+const cameraBtn = document.getElementById("cameraBtn");
+const cameraInput = document.getElementById("cameraInput");
+
+const chatSearchBtn = document.getElementById("chatSearchBtn");
+const chatSearchBar = document.getElementById("chatSearchBar");
+const chatSearchInput = document.getElementById("chatSearchInput");
+const chatSearchCount = document.getElementById("chatSearchCount");
+const chatSearchPrev = document.getElementById("chatSearchPrev");
+const chatSearchNext = document.getElementById("chatSearchNext");
+const closeChatSearch = document.getElementById("closeChatSearch");
+
+const contactProfile = document.getElementById("contactProfile");
+const closeContactProfile = document.getElementById("closeContactProfile");
+const profileAvatar = document.getElementById("profileAvatar");
+const profileName = document.getElementById("profileName");
+const profileHandle = document.getElementById("profileHandle");
+const profileStatus = document.getElementById("profileStatus");
+const profileMediaBtn = document.getElementById("profileMediaBtn");
+const profileNotificationsBtn = document.getElementById("profileNotificationsBtn");
+const profileWallpaperBtn = document.getElementById("profileWallpaperBtn");
+const profileFilesBtn = document.getElementById("profileFilesBtn");
+
+const profileMediaScreen = document.getElementById("profileMediaScreen");
+const closeProfileMedia = document.getElementById("closeProfileMedia");
+const profileMediaContent = document.getElementById("profileMediaContent");
+
+const attachmentPreview = document.getElementById("attachmentPreview");
+const attachmentPreviewContent = document.getElementById("attachmentPreviewContent");
+const attachmentFileName = document.getElementById("attachmentFileName");
+const attachmentFileSize = document.getElementById("attachmentFileSize");
+const viewOnceCheck = document.getElementById("viewOnceCheck");
+const sendAttachment = document.getElementById("sendAttachment");
+const cancelAttachment = document.getElementById("cancelAttachment");
+const closeAttachmentPreview = document.getElementById("closeAttachmentPreview");
+
+const callBtn = document.getElementById("callBtn");
+const callScreen = document.getElementById("callScreen");
+const closeCallScreen = document.getElementById("closeCallScreen");
+const callAvatar = document.getElementById("callAvatar");
+const callName = document.getElementById("callName");
+const callStatus = document.getElementById("callStatus");
+const callTimer = document.getElementById("callTimer");
+const muteCallBtn = document.getElementById("muteCallBtn");
+const speakerCallBtn = document.getElementById("speakerCallBtn");
+const endCallBtn = document.getElementById("endCallBtn");
+
+const smsQuotaText = document.getElementById("smsQuotaText");
+const smsTopupOpenBtn = document.getElementById("smsTopupOpenBtn");
+const smsTopupModal = document.getElementById("smsTopupModal");
+const smsModalDesc = document.getElementById("smsModalDesc");
+const smsModalCancel = document.getElementById("smsModalCancel");
+const smsModalBuy = document.getElementById("smsModalBuy");
+
+// =========================================================
+// STATE
+// =========================================================
+let currentUser = null;
+let chatId = "";
+let chatMeta = null;
+let partnerInfo = {
+    uid: "",
+    name: ADMIN_CHAT_NAME,
+    username: ADMIN_USERNAME,
+    photo: ADMIN_PHOTO,
+    status: "Online"
+};
+let chatHistory = [];
+let replyingTo = null;
+let forwardingMessage = null;
+let selectedMessages = new Set();
+
+let voiceRecorder = null;
+let voiceAudioChunks = [];
+let voiceRecording = false;
+let voiceRecordingStart = 0;
+let voiceRecordingTimer = null;
+let currentVoiceAudio = null;
+
+let searchMatches = [];
+let searchPosition = 0;
+let pendingAttachment = null;
+
+let callTimerInterval = null;
+let callSeconds = 0;
+let callMuted = false;
+let callSpeaker = false;
+
+let messagesUnsub = null;
+let chatDocUnsub = null;
+
+// =========================================================
+// HELPERS
+// =========================================================
+function isTextMode() {
+    return localStorage.getItem("textMode") === "true";
+}
+
+function getMessagePreview(msg) {
+    if (!msg) return "";
+    if (msg.type === "audio") return "🎙️ Voice message";
+    if (msg.type === "image") return "📷 Photo";
+    if (msg.type === "viewOnce") return "👁️ View Once";
+    if (msg.type === "file") return "📄 " + (msg.fileName || "File");
+    return msg.text || "";
+}
+
+function formatDate(dateString) {
+    if (!dateString) return "Today";
+    const parts = String(dateString).split("-");
+    if (parts.length !== 3) return dateString;
+    const date = new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
+    const today = new Date();
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+
+    const sameDay = (a, b) =>
+        a.getFullYear() === b.getFullYear() &&
+        a.getMonth() === b.getMonth() &&
+        a.getDate() === b.getDate();
+
+    if (sameDay(date, today)) return "Today";
+    if (sameDay(date, yesterday)) return "Yesterday";
+    return date.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+}
+
+function formatFileSize(bytes) {
+    if (!bytes) return "0 B";
+    const units = ["B", "KB", "MB", "GB"];
+    let size = bytes;
+    let index = 0;
+    while (size >= 1024 && index < units.length - 1) {
+        size /= 1024;
+        index++;
+    }
+    return size.toFixed(index === 0 ? 0 : 1) + " " + units[index];
+}
+
+function isSentByMe(msg) {
+    return msg && currentUser && msg.senderId === currentUser.uid;
+}
+
+function createMessageMeta(msg) {
+    const mine = isSentByMe(msg);
+    let ticksHtml = "";
+    if (mine) {
+        if (msg.read) {
+            ticksHtml = `<span class="messageTicks read" title="Read">✓✓</span>`;
+        } else if (msg.delivered) {
+            ticksHtml = `<span class="messageTicks" title="Delivered">✓✓</span>`;
+        } else {
+            ticksHtml = `<span class="messageTicks" title="Sent">✓</span>`;
+        }
+    }
+    return `
+        <div class="messageMeta">
+            <span class="messageTime">${escapeHTML(msg.time || "")}</span>
+            ${ticksHtml}
+        </div>
+    `;
+}
+
+function createReplyInside(msg) {
+    if (!msg.replyTo) return "";
+    return `
+        <div class="replyInside" data-reply-id="${escapeHTML(msg.replyTo)}">
+            <strong>↩ Reply</strong>
+            <span>${escapeHTML(msg.replyText || "")}</span>
+        </div>
+    `;
+}
+
+function createForwardedLabel(msg) {
+    if (!msg.forwarded) return "";
+    return `<div class="forwardedLabel">↗ Forwarded</div>`;
+}
+
+function createEditedLabel(msg) {
+    if (!msg.edited) return "";
+    return `<span class="editedLabel">edited</span>`;
+}
+
+const reactionOptions = ["❤️", "😂", "😮", "😢", "😡", "👍"];
+
+function createReactionDisplay(msg) {
+    if (!msg.reactions || Object.keys(msg.reactions).length === 0) return "";
+    return `
+        <div class="messageReactions">
+            ${Object.keys(msg.reactions)
+                .map((reaction) => {
+                    const count = Array.isArray(msg.reactions[reaction])
+                        ? msg.reactions[reaction].length
+                        : Number(msg.reactions[reaction] || 0);
+                    if (count <= 0) return "";
+                    return `
+                        <button class="reactionBadge" data-reaction="${escapeHTML(reaction)}" type="button">
+                            ${reaction} <span>${count}</span>
+                        </button>
+                    `;
+                })
+                .join("")}
+        </div>
+    `;
+}
+
+// =========================================================
+// SMS QUOTA & MODE ENFORCEMENT
+// =========================================================
+async function refreshSmsQuotaUI() {
+    if (!currentUser || !smsQuotaText) return;
+    try {
+        const quota = await getSmsQuota(currentUser.uid);
+        smsQuotaText.textContent = `🟢 SMS Mode: ${quota.freeRemaining}/10 free today • ${quota.paidBalance} paid SMS`;
+        if (smsModalDesc) {
+            smsModalDesc.textContent = `Free today: ${quota.freeRemaining}/10 • Paid SMS balance: ${quota.paidBalance}. Top up: 1 cedi = 30 SMS.`;
+        }
+    } catch {
+        // Ignore silent quota refresh errors
+    }
+}
+
+function openSmsTopupModal(reason) {
+    if (!smsTopupModal) return;
+    if (reason && smsModalDesc) {
+        smsModalDesc.textContent = reason;
+    } else {
+        refreshSmsQuotaUI();
+    }
+    smsTopupModal.classList.add("show");
+}
+
+function closeSmsTopupModal() {
+    if (smsTopupModal) smsTopupModal.classList.remove("show");
+}
+
+if (smsTopupOpenBtn) {
+    smsTopupOpenBtn.addEventListener("click", () => openSmsTopupModal());
+}
+if (smsModalCancel) {
+    smsModalCancel.addEventListener("click", closeSmsTopupModal);
+}
+if (smsModalBuy) {
+    smsModalBuy.addEventListener("click", async () => {
+        if (!currentUser) return;
+        smsModalBuy.disabled = true;
+        smsModalBuy.textContent = "Adding 30 SMS...";
+        try {
+            const quota = await buySmsBundle(currentUser.uid);
+            await refreshSmsQuotaUI();
+            showToast(`30 SMS added! Balance: ${quota.paidBalance} paid SMS`);
+            closeSmsTopupModal();
+        } catch (err) {
+            showToast("Could not add SMS bundle: " + (err?.message || "Error"));
+        } finally {
+            smsModalBuy.disabled = false;
+            smsModalBuy.textContent = "Buy 30 SMS (1₵)";
+        }
+    });
+}
+
+function updateModeControls() {
+    const txt = isTextMode();
+    ["attachBtn", "cameraBtn"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) {
+            el.style.opacity = txt ? "0.32" : "1";
+            el.style.pointerEvents = txt ? "none" : "auto";
+        }
+    });
+    if (messageInput) {
+        messageInput.placeholder = txt
+            ? "SMS Mode (text only, 1-on-1)..."
+            : "Message...";
+    }
+    updateSendButton();
+}
+
+function blockMediaInSmsMode(e) {
+    if (!isTextMode()) return false;
+    if (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+    }
+    if (attachMenu) attachMenu.classList.remove("show");
+    showToast("SMS Mode: Text only (1-on-1). Switch to Data Mode for photos, files & voice.");
+    return true;
+}
+
+// =========================================================
+// INLINE PROMPT / CONFIRM MODAL (NO NATIVE ALERT/PROMPT)
+// =========================================================
+function openPromptModal(title, initialValue, onConfirm) {
+    const old = document.getElementById("aizerPromptModal");
+    if (old) old.remove();
+
+    const backdrop = document.createElement("div");
+    backdrop.id = "aizerPromptModal";
+    backdrop.className = "smsModalBackdrop show";
+    backdrop.innerHTML = `
+        <div class="smsModalCard" style="text-align:left;">
+            <h3 style="margin-bottom:10px;">${escapeHTML(title)}</h3>
+            <input id="aizerPromptInput" type="text" style="width:100%;height:44px;padding:0 12px;border-radius:12px;border:1px solid var(--line);background:var(--header);color:var(--text);margin-bottom:14px;outline:none;">
+            <div class="smsModalActions">
+                <button id="aizerPromptCancel" class="smsModalCancel" type="button">Cancel</button>
+                <button id="aizerPromptOk" class="smsModalBuy" style="background:var(--primary);" type="button">Save</button>
+            </div>
+        </div>
+    `;
+    document.body.appendChild(backdrop);
+    const input = document.getElementById("aizerPromptInput");
+    input.value = initialValue || "";
+    input.focus();
+
+    document.getElementById("aizerPromptCancel").onclick = () => backdrop.remove();
+    document.getElementById("aizerPromptOk").onclick = () => {
+        const val = input.value;
+        backdrop.remove();
+        onConfirm(val);
+    };
+}
+
+// =========================================================
+// CONTACT UI SYNC
+// =========================================================
+function syncPartnerUI() {
+    if (contactNameBox) contactNameBox.textContent = partnerInfo.name;
+    if (profileName) profileName.textContent = partnerInfo.name;
+    if (callName) callName.textContent = partnerInfo.name;
+
+    if (profileHandle) {
+        profileHandle.textContent = partnerInfo.username
+            ? `${partnerInfo.username}${partnerInfo.serialCode ? " • " + partnerInfo.serialCode : ""}`
+            : "";
+    }
+
+    const avatarSrc = partnerInfo.photo || ADMIN_PHOTO;
+    if (contactAvatar) contactAvatar.src = avatarSrc;
+    if (profileAvatar) profileAvatar.src = avatarSrc;
+    if (callAvatar) callAvatar.src = avatarSrc;
+
+    const statusText = chatMeta?.isAdmin
+        ? "Official Admin • Always here"
+        : isTextMode()
+            ? "SMS Mode (1-on-1)"
+            : "Online";
+    if (contactStatus) contactStatus.textContent = statusText;
+    if (profileStatus) profileStatus.textContent = statusText;
+}
+
+// =========================================================
+// LOAD & RENDER MESSAGES FROM FIRESTORE
+// =========================================================
+function loadMessages() {
+    if (!messagesEl) return;
+
+    messagesEl.innerHTML = "";
+
+    if (chatHistory.length === 0) {
+        messagesEl.innerHTML = `
+            <div class="emptyChat">
+                <div class="emptyChatIcon">💬</div>
+                <p>No messages yet</p>
+            </div>
+        `;
+        return;
+    }
+
+    let lastDate = "";
+
+    chatHistory.forEach((msg, index) => {
+        const messageDate = msg.date || getDateLabelFromMs(msg.createdAtMs || Date.now());
+
+        if (messageDate !== lastDate) {
+            const sep = document.createElement("div");
+            sep.className = "dateSeparator";
+            sep.textContent = formatDate(messageDate);
+            messagesEl.appendChild(sep);
+            lastDate = messageDate;
+        }
+
+        const mine = isSentByMe(msg);
+        const wrapper = document.createElement("div");
+        const modeClass = mine
+            ? (msg.mode === "text" ? "textMessage" : "dataMessage")
+            : "";
+
+        wrapper.className = `message ${mine ? "sent" : "received"} ${modeClass}`;
+        wrapper.dataset.index = index;
+        wrapper.dataset.messageId = msg.id || "";
+
+        const forwarded = createForwardedLabel(msg);
+        const replyInside = createReplyInside(msg);
+
+        if (msg.type === "viewOnce") {
+            if (msg.opened) {
+                wrapper.innerHTML = `
+                    ${forwarded}
+                    ${replyInside}
+                    <div class="viewOnceOpened">👁️ View Once<br><small>Opened</small></div>
+                    ${createReactionDisplay(msg)}
+                    ${createMessageMeta(msg)}
+                `;
+            } else {
+                wrapper.innerHTML = `
+                    ${forwarded}
+                    ${replyInside}
+                    <button class="viewOnceButton" type="button">👁️ <span>View Once</span></button>
+                    ${createReactionDisplay(msg)}
+                    ${createMessageMeta(msg)}
+                `;
+                const btn = wrapper.querySelector(".viewOnceButton");
+                if (btn) {
+                    btn.addEventListener("click", (e) => {
+                        e.stopPropagation();
+                        openViewOnce(index);
+                    });
+                }
+            }
+            messagesEl.appendChild(wrapper);
+            return;
+        }
+
+        if (msg.type === "image") {
+            wrapper.innerHTML = `
+                ${forwarded}
+                ${replyInside}
+                <div class="chatImageBox">
+                    <img src="${escapeHTML(msg.image || "")}" class="chatImage" alt="Shared image" draggable="false">
+                </div>
+                ${createReactionDisplay(msg)}
+                ${createMessageMeta(msg)}
+            `;
+            const image = wrapper.querySelector(".chatImage");
+            if (image) {
+                image.addEventListener("click", (e) => {
+                    e.stopPropagation();
+                    openImagePreview(index);
+                });
+            }
+            messagesEl.appendChild(wrapper);
+            return;
+        }
+
+        if (msg.type === "file") {
+            wrapper.innerHTML = `
+                ${forwarded}
+                ${replyInside}
+                <div class="fileMessage" style="cursor:pointer;">
+                    <div class="fileIcon">📄</div>
+                    <div>
+                        <strong>${escapeHTML(msg.fileName || "File")}</strong>
+                        <small>${escapeHTML(msg.fileSize || "")}</small>
+                    </div>
+                </div>
+                ${createReactionDisplay(msg)}
+                ${createMessageMeta(msg)}
+            `;
+            const fileBox = wrapper.querySelector(".fileMessage");
+            if (fileBox && msg.fileData) {
+                fileBox.addEventListener("click", (e) => {
+                    e.stopPropagation();
+                    const a = document.createElement("a");
+                    a.href = msg.fileData;
+                    a.download = msg.fileName || "file";
+                    a.click();
+                });
+            }
+            messagesEl.appendChild(wrapper);
+            return;
+        }
+
+        if (msg.type === "audio") {
+            wrapper.innerHTML = `
+                ${forwarded}
+                ${replyInside}
+                <div class="voiceMessage">
+                    <button class="voicePlayBtn" type="button">▶</button>
+                    <div class="voiceWave">
+                        <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+                    </div>
+                    <span class="voiceDuration">${escapeHTML(msg.duration || "0:00")}</span>
+                </div>
+                ${createReactionDisplay(msg)}
+                ${createMessageMeta(msg)}
+            `;
+            const voiceButton = wrapper.querySelector(".voicePlayBtn");
+            if (voiceButton) {
+                voiceButton.addEventListener("click", (e) => {
+                    e.stopPropagation();
+                    playVoiceMessage(msg.audio, voiceButton);
+                });
+            }
+            messagesEl.appendChild(wrapper);
+            return;
+        }
+
+        wrapper.innerHTML = `
+            ${forwarded}
+            ${replyInside}
+            <div class="messageText">
+                ${escapeHTML(msg.text || "")}
+                ${createEditedLabel(msg)}
+            </div>
+            ${createReactionDisplay(msg)}
+            ${createMessageMeta(msg)}
+        `;
+
+        messagesEl.appendChild(wrapper);
+    });
+
+    // Attach click handlers on reaction badges
+    messagesEl.querySelectorAll(".reactionBadge").forEach((badge) => {
+        badge.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const msgEl = badge.closest(".message");
+            if (!msgEl) return;
+            toggleReaction(Number(msgEl.dataset.index), badge.dataset.reaction);
+        });
+    });
+
+    messagesEl.scrollTop = messagesEl.scrollHeight;
+    restoreSelection();
+}
+
+function restoreSelection() {
+    if (selectedMessages.size === 0) return;
+    document.querySelectorAll(".message").forEach((message) => {
+        const index = Number(message.dataset.index);
+        if (selectedMessages.has(index)) {
+            message.classList.add("selectedMessage");
+        }
+    });
+}
+
+// =========================================================
+// CORE FIRESTORE MESSAGE DISPATCH
+// =========================================================
+async function persistMessageToChat(targetChatId, payload, recipientUid) {
+    const now = Date.now();
+    const docPayload = {
+        ...payload,
+        senderId: currentUser.uid,
+        senderName: currentUser.name,
+        time: payload.time || formatTimeShort(now),
+        date: payload.date || getDateLabelFromMs(now),
+        delivered: targetChatId === getAdminChatId(currentUser.uid),
+        read: false,
+        createdAt: serverTimestamp(),
+        createdAtMs: now
+    };
+
+    await addDoc(collection(db, "chats", targetChatId, "messages"), docPayload);
+
+    const chatUpdate = {
+        lastMessage: getMessagePreview(docPayload),
+        lastMessageTime: docPayload.time,
+        lastMessageSenderId: currentUser.uid,
+        lastMessageMode: docPayload.mode || "data",
+        updatedAt: serverTimestamp(),
+        updatedAtMs: now
+    };
+
+    if (recipientUid && recipientUid !== "admin" && recipientUid !== currentUser.uid) {
+        chatUpdate[`unreadCount.${recipientUid}`] = increment(1);
+    }
+
+    await updateDoc(doc(db, "chats", targetChatId), chatUpdate);
+}
+
+async function maybeSendAdminAutoReply(userText) {
+    if (!chatMeta?.isAdmin) return;
+    const lower = String(userText || "").toLowerCase();
+    let reply = `Thanks for messaging AizerChat Admin! Your handle is ${currentUser.username} and Serial Code is ${currentUser.serialCode}.`;
+    if (lower.includes("sms") || lower.includes("text") || lower.includes("cedi")) {
+        reply = "🟢 SMS Mode gives you 10 Free SMS every day, then 1 cedi = 30 SMS. It supports 1-on-1 text messages only.";
+    } else if (lower.includes("data") || lower.includes("photo") || lower.includes("voice")) {
+        reply = "🔵 Data Mode (blue bubbles) unlocks full multimedia: photos, voice notes, files, View Once, and reactions.";
+    } else if (lower.includes("friend") || lower.includes("add") || lower.includes("code")) {
+        reply = `To add a friend, tap "+ Add Friend" on Chats and enter their @username or Serial Code (like ${currentUser.serialCode}).`;
+    }
+
+    setTimeout(async () => {
+        const now = Date.now();
+        await addDoc(collection(db, "chats", chatId, "messages"), {
+            senderId: "admin",
+            senderName: ADMIN_CHAT_NAME,
+            type: "text",
+            text: reply,
+            mode: "data",
+            time: formatTimeShort(now),
+            date: getDateLabelFromMs(now),
+            delivered: true,
+            read: true,
+            createdAt: serverTimestamp(),
+            createdAtMs: now
+        });
+        await updateDoc(doc(db, "chats", chatId), {
+            lastMessage: reply,
+            lastMessageTime: formatTimeShort(now),
+            lastMessageSenderId: "admin",
+            updatedAt: serverTimestamp(),
+            updatedAtMs: now
+        });
+    }, 600);
+}
+
+// =========================================================
+// SEND TEXT MESSAGE
+// =========================================================
+async function sendMessage() {
+    if (!messageInput || !currentUser || !chatId) return;
+    const text = messageInput.value.trim();
+    if (!text) return;
+
+    const mode = isTextMode() ? "text" : "data";
+
+    if (mode === "text") {
+        if (chatMeta?.group) {
+            showToast("SMS Mode supports 1-on-1 chats only. Switch to Data Mode for groups.");
+            return;
+        }
+        try {
+            const credit = await consumeSmsCredit(currentUser.uid);
+            await refreshSmsQuotaUI();
+            if (!credit.ok) {
+                openSmsTopupModal("Daily 10 free SMS used! Top up 1 cedi = 30 SMS to keep texting in SMS Mode.");
+                return;
+            }
+        } catch (err) {
+            showToast("Could not verify SMS quota: " + (err?.message || "Error"));
+            return;
+        }
+    }
+
+    const payload = {
+        type: "text",
+        text,
+        mode
+    };
+
+    if (replyingTo) {
+        payload.replyTo = replyingTo.id;
+        payload.replyText = replyingTo.preview;
+    }
+
+    messageInput.value = "";
+    messageInput.style.height = "42px";
+    messageInput.style.overflowY = "hidden";
+    localStorage.removeItem("draft_" + chatId);
+    cancelReply();
+    updateSendButton();
+
+    try {
+        await persistMessageToChat(chatId, payload, partnerInfo.uid);
+        if (chatMeta?.isAdmin) {
+            maybeSendAdminAutoReply(text);
+        }
+    } catch (err) {
+        console.error("Send message failed:", err);
+        showToast("Failed to send message. Check connection.");
+    }
+}
+
+// =========================================================
+// SEND / VOICE BUTTON & INPUT
+// =========================================================
+if (sendBtn) {
+    sendBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        if (voiceRecording) {
+            stopVoiceRecording();
+            return;
+        }
+        if (messageInput && messageInput.value.trim()) {
+            sendMessage();
+        } else {
+            if (isTextMode()) {
+                blockMediaInSmsMode(e);
+                return;
+            }
+            toggleVoiceRecording();
+        }
+    });
+}
+
+function updateSendButton() {
+    if (!sendBtn) return;
+    const txt = isTextMode();
+    if (voiceRecording) {
+        sendBtn.innerHTML = "⏹️";
+        sendBtn.setAttribute("aria-label", "Stop recording");
+        sendBtn.title = "Stop recording";
+        return;
+    }
+    if (messageInput && messageInput.value.trim()) {
+        sendBtn.innerHTML = "➤";
+        sendBtn.setAttribute("aria-label", "Send message");
+        sendBtn.title = "Send message";
+        return;
+    }
+    if (txt) {
+        sendBtn.innerHTML = "➤";
+        sendBtn.setAttribute("aria-label", "Send SMS message");
+        sendBtn.title = "SMS Mode: text only";
+    } else {
+        sendBtn.innerHTML = "🎙️";
+        sendBtn.setAttribute("aria-label", "Voice message");
+        sendBtn.title = "Voice message";
+    }
+}
+
+if (messageInput) {
+    messageInput.addEventListener("input", function () {
+        this.style.height = "42px";
+        this.style.height = Math.min(this.scrollHeight, 180) + "px";
+        this.style.overflowY = this.scrollHeight > 180 ? "auto" : "hidden";
+        if (chatId) localStorage.setItem("draft_" + chatId, this.value);
+        updateSendButton();
+    });
+
+    messageInput.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" && !e.shiftKey) {
+            e.preventDefault();
+            if (this.value.trim()) {
+                sendMessage();
+            }
+        }
+    });
+}
+
+// =========================================================
+// REACTIONS (SYNCED TO FIRESTORE)
+// =========================================================
+async function toggleReaction(index, reaction) {
+    const msg = chatHistory[index];
+    if (!msg || !msg.id) return;
+
+    const reactions = { ...(msg.reactions || {}) };
+    const existing = reactions[reaction];
+    if (Array.isArray(existing)) {
+        const hasMine = existing.includes(currentUser.uid);
+        const updatedArr = hasMine
+            ? existing.filter((u) => u !== currentUser.uid)
+            : [...existing, currentUser.uid];
+        if (updatedArr.length === 0) delete reactions[reaction];
+        else reactions[reaction] = updatedArr;
+    } else {
+        reactions[reaction] = [currentUser.uid];
+    }
+
+    try {
+        await updateDoc(doc(db, "chats", chatId, "messages", msg.id), { reactions });
+    } catch (err) {
+        console.error("Reaction update failed:", err);
+    }
+}
+
+function openReactionPicker(index) {
+    closeReactionPicker();
+    const picker = document.createElement("div");
+    picker.id = "reactionPicker";
+    picker.className = "reactionPicker";
+    picker.innerHTML = reactionOptions
+        .map((r) => `<button class="reactionOption" data-reaction="${r}" type="button">${r}</button>`)
+        .join("");
+
+    document.body.appendChild(picker);
+
+    const msgEl = document.querySelector(`.message[data-index="${index}"]`);
+    if (msgEl) {
+        const rect = msgEl.getBoundingClientRect();
+        picker.style.top = Math.max(10, rect.top - 55) + "px";
+        picker.style.left = Math.max(10, Math.min(window.innerWidth - 250, rect.left)) + "px";
+    }
+
+    picker.querySelectorAll(".reactionOption").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            toggleReaction(index, btn.dataset.reaction);
+            closeReactionPicker();
+        });
+    });
+
+    setTimeout(() => {
+        document.addEventListener("click", closeReactionPicker, { once: true });
+    }, 20);
+}
+
+function closeReactionPicker() {
+    const picker = document.getElementById("reactionPicker");
+    if (picker) picker.remove();
+}
+
+// =========================================================
+// REPLY
+// =========================================================
+function startReply(index) {
+    const msg = chatHistory[index];
+    if (!msg) return;
+    replyingTo = { id: msg.id, preview: getMessagePreview(msg) };
+
+    const preview = document.getElementById("replyPreview");
+    const title = document.getElementById("replyPreviewTitle");
+    const text = document.getElementById("replyPreviewText");
+    if (title) title.textContent = "Replying to message";
+    if (text) text.textContent = replyingTo.preview;
+    if (preview) preview.classList.add("show");
+    messageInput?.focus();
+}
+
+function cancelReply() {
+    replyingTo = null;
+    const preview = document.getElementById("replyPreview");
+    if (preview) preview.classList.remove("show");
+}
+
+const replyPreviewClose = document.getElementById("replyPreviewClose");
+if (replyPreviewClose) replyPreviewClose.onclick = cancelReply;
+
+if (messagesEl) {
+    messagesEl.addEventListener("click", (e) => {
+        const replyBox = e.target.closest(".replyInside");
+        if (!replyBox) return;
+        const originalId = replyBox.dataset.replyId;
+        const original = messagesEl.querySelector(`[data-message-id="${originalId}"]`);
+        if (!original) return;
+        original.scrollIntoView({ behavior: "smooth", block: "center" });
+        original.classList.add("replyHighlight");
+        setTimeout(() => original.classList.remove("replyHighlight"), 1000);
+    });
+}
+
+// =========================================================
+// EDIT & DELETE (FIRESTORE)
+// =========================================================
+function editMessage(index) {
+    const msg = chatHistory[index];
+    if (!msg || !isSentByMe(msg) || !msg.text) return;
+
+    openPromptModal("Edit message", msg.text, async (newText) => {
+        const clean = (newText || "").trim();
+        if (!clean || clean === msg.text) return;
+        try {
+            await updateDoc(doc(db, "chats", chatId, "messages", msg.id), {
+                text: clean,
+                edited: true,
+                editedAt: formatTimeShort(Date.now())
+            });
+            if (index === chatHistory.length - 1) {
+                await updateDoc(doc(db, "chats", chatId), { lastMessage: clean });
+            }
+        } catch (err) {
+            showToast("Could not edit message.");
+        }
+    });
+}
+
+async function deleteMessage(index) {
+    const msg = chatHistory[index];
+    if (!msg || !msg.id) return;
+    try {
+        await deleteDoc(doc(db, "chats", chatId, "messages", msg.id));
+        const remaining = chatHistory.filter((_, i) => i !== index);
+        const last = remaining[remaining.length - 1];
+        await updateDoc(doc(db, "chats", chatId), {
+            lastMessage: last ? getMessagePreview(last) : "No messages yet",
+            lastMessageTime: last ? last.time : ""
+        });
+    } catch (err) {
+        showToast("Could not delete message.");
+    }
+}
+
+// =========================================================
+// MESSAGE ACTION MENU & GESTURES
+// =========================================================
+function openMessageActions(index) {
+    const msg = chatHistory[index];
+    if (!msg) return;
+    closeMessageMenu();
+
+    const menu = document.createElement("div");
+    menu.id = "messageActionMenu";
+    menu.className = "messageActionMenu";
+
+    const canEdit = isSentByMe(msg) && !!msg.text;
+    const canDelete = isSentByMe(msg);
+
+    menu.innerHTML = `
+        <button data-action="react" type="button">❤️ React</button>
+        <button data-action="reply" type="button">↩️ Reply</button>
+        <button data-action="forward" type="button">📤 Forward</button>
+        <button data-action="select" type="button">☑️ Select</button>
+        ${canEdit ? `<button data-action="edit" type="button">✏️ Edit</button>` : ""}
+        ${canDelete ? `<button data-action="delete" class="dangerAction" type="button">🗑️ Delete</button>` : ""}
+    `;
+    document.body.appendChild(menu);
+
+    menu.querySelectorAll("button").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const action = btn.dataset.action;
+            closeMessageMenu();
+            if (action === "react") openReactionPicker(index);
+            else if (action === "reply") startReply(index);
+            else if (action === "forward") openForward(index);
+            else if (action === "select") enterSelectionMode(index);
+            else if (action === "edit") editMessage(index);
+            else if (action === "delete") deleteMessage(index);
+        });
+    });
+}
+
+function closeMessageMenu() {
+    const menu = document.getElementById("messageActionMenu");
+    if (menu) menu.remove();
+}
+
+let gestureMessage = null;
+let gestureStartX = 0;
+let gestureStartY = 0;
+let gestureDragging = false;
+let gestureLongPressTimer = null;
+const SWIPE_TRIGGER = 42;
+const MAX_SWIPE = 78;
+const LONG_PRESS_TIME = 550;
+
+if (messagesEl) {
+    messagesEl.addEventListener("pointerdown", (e) => {
+        const message = e.target.closest(".message");
+        if (!message || selectedMessages.size > 0) return;
+        gestureMessage = message;
+        gestureStartX = e.clientX;
+        gestureStartY = e.clientY;
+        gestureDragging = false;
+        message.style.transition = "none";
+        clearTimeout(gestureLongPressTimer);
+        gestureLongPressTimer = setTimeout(() => {
+            if (gestureMessage && !gestureDragging) {
+                openMessageActions(Number(gestureMessage.dataset.index));
+                gestureMessage.style.transform = "translateX(0)";
+                gestureMessage = null;
+            }
+        }, LONG_PRESS_TIME);
+    });
+
+    messagesEl.addEventListener("pointermove", (e) => {
+        if (!gestureMessage) return;
+        const dx = e.clientX - gestureStartX;
+        const dy = e.clientY - gestureStartY;
+        if (Math.abs(dx) > 7 || Math.abs(dy) > 7) clearTimeout(gestureLongPressTimer);
+        if (Math.abs(dy) > Math.abs(dx)) return;
+        if (Math.abs(dx) > 5) gestureDragging = true;
+        const limitedX = Math.max(-MAX_SWIPE, Math.min(MAX_SWIPE, dx));
+        gestureMessage.style.transform = `translateX(${limitedX}px)`;
+    });
+
+    messagesEl.addEventListener("pointerup", finishGesture);
+    messagesEl.addEventListener("pointercancel", finishGesture);
+}
+
+function finishGesture(e) {
+    clearTimeout(gestureLongPressTimer);
+    if (!gestureMessage) return;
+    const message = gestureMessage;
+    const dx = e.clientX - gestureStartX;
+    const dy = Math.abs(e.clientY - gestureStartY);
+    const index = Number(message.dataset.index);
+    message.style.transition = "transform .18s ease";
+
+    if (dx >= SWIPE_TRIGGER && dy < 65) {
+        message.style.transform = "translateX(55px)";
+        setTimeout(() => {
+            startReply(index);
+            message.style.transform = "translateX(0)";
+        }, 120);
+    } else if (dx <= -SWIPE_TRIGGER && dy < 65) {
+        message.style.transform = "translateX(-55px)";
+        setTimeout(() => {
+            openForward(index);
+            message.style.transform = "translateX(0)";
+        }, 120);
+    } else {
+        message.style.transform = "translateX(0)";
+    }
+
+    gestureMessage = null;
+    gestureDragging = false;
+}
+
+// =========================================================
+// SELECTION MODE & REAL FORWARD TO FIRESTORE FRIENDS
+// =========================================================
+function enterSelectionMode(index) {
+    selectedMessages.clear();
+    selectedMessages.add(index);
+    renderSelectionMode();
+}
+
+function renderSelectionMode() {
+    document.querySelectorAll(".message").forEach((message) => {
+        const index = Number(message.dataset.index);
+        message.classList.toggle("selectedMessage", selectedMessages.has(index));
+        message.onclick = (e) => {
+            e.stopPropagation();
+            toggleMessageSelection(index);
+        };
+    });
+    showSelectionBar();
+}
+
+function toggleMessageSelection(index) {
+    if (selectedMessages.has(index)) selectedMessages.delete(index);
+    else selectedMessages.add(index);
+    if (selectedMessages.size === 0) {
+        exitSelectionMode();
+        return;
+    }
+    renderSelectionMode();
+}
+
+function showSelectionBar() {
+    let bar = document.getElementById("selectionBar");
+    if (bar) bar.remove();
+    bar = document.createElement("div");
+    bar.id = "selectionBar";
+    bar.className = "selectionBar";
+    bar.innerHTML = `
+        <button id="cancelSelection" type="button">✕</button>
+        <strong>${selectedMessages.size} selected</strong>
+        <div>
+            <button id="selectForward" type="button">📤</button>
+            <button id="selectDelete" type="button">🗑️</button>
+        </div>
+    `;
+    document.body.appendChild(bar);
+    document.getElementById("cancelSelection").onclick = exitSelectionMode;
+    document.getElementById("selectDelete").onclick = deleteSelectedMessages;
+    document.getElementById("selectForward").onclick = forwardSelectedMessages;
+}
+
+function exitSelectionMode() {
+    selectedMessages.clear();
+    document.querySelectorAll(".message").forEach((message) => {
+        message.classList.remove("selectedMessage");
+        message.onclick = null;
+    });
+    const bar = document.getElementById("selectionBar");
+    if (bar) bar.remove();
+}
+
+async function deleteSelectedMessages() {
+    const indices = Array.from(selectedMessages);
+    for (const idx of indices) {
+        const msg = chatHistory[idx];
+        if (msg && msg.id && isSentByMe(msg)) {
+            await deleteDoc(doc(db, "chats", chatId, "messages", msg.id)).catch(() => {});
+        }
+    }
+    exitSelectionMode();
+}
+
+async function getForwardableFriends() {
+    const q = query(collection(db, "chats"), where("participants", "array-contains", currentUser.uid));
+    const snap = await getDocs(q);
+    const list = [];
+    snap.forEach((d) => {
+        const data = d.data();
+        if (data.isAdmin) {
+            list.push({ chatId: d.id, uid: "admin", name: ADMIN_CHAT_NAME });
+        } else {
+            const pUid = (data.participants || []).find((p) => p !== currentUser.uid) || "";
+            const pInfo = (data.participantInfo && data.participantInfo[pUid]) || {};
+            list.push({ chatId: d.id, uid: pUid, name: pInfo.name || pInfo.username || "Friend" });
+        }
+    });
+    return list;
+}
+
+function buildForwardedPayload(msg) {
+    const copy = {
+        type: msg.type === "image" || msg.type === "file" || msg.type === "audio" || msg.type === "viewOnce" ? msg.type : "text",
+        mode: isTextMode() ? "text" : "data",
+        forwarded: true
+    };
+    if (msg.text) copy.text = msg.text;
+    if (msg.image) copy.image = msg.image;
+    if (msg.fileName) copy.fileName = msg.fileName;
+    if (msg.fileSize) copy.fileSize = msg.fileSize;
+    if (msg.fileData) copy.fileData = msg.fileData;
+    if (msg.audio) copy.audio = msg.audio;
+    if (msg.duration) copy.duration = msg.duration;
+    if (msg.type === "viewOnce") copy.opened = false;
+    return copy;
+}
+
+async function openForwardPanel(msgs) {
+    closeForward();
+    const friends = await getForwardableFriends();
+
+    const panel = document.createElement("div");
+    panel.id = "forwardPanel";
+    panel.className = "forwardPanel";
+    panel.innerHTML = `
+        <div class="forwardHeader">
+            <button id="closeForward" type="button">✕</button>
+            <strong>Forward ${msgs.length > 1 ? msgs.length + " messages" : "message"}</strong>
+        </div>
+        <div class="forwardMessagePreview">
+            ${msgs.map((m) => `<div>${escapeHTML(getMessagePreview(m))}</div>`).join("")}
+        </div>
+        <div class="forwardContacts">
+            ${friends.map((f) => `
+                <button class="forwardContact" data-chat-id="${escapeHTML(f.chatId)}" data-uid="${escapeHTML(f.uid)}" data-name="${escapeHTML(f.name)}" type="button">
+                    👤 <span>${escapeHTML(f.name)}</span>
+                </button>
+            `).join("")}
+        </div>
+    `;
+    document.body.appendChild(panel);
+    requestAnimationFrame(() => panel.classList.add("show"));
+
+    document.getElementById("closeForward").onclick = () => {
+        closeForward();
+        exitSelectionMode();
+    };
+
+    panel.querySelectorAll(".forwardContact").forEach((btn) => {
+        btn.onclick = async () => {
+            const targetChatId = btn.dataset.chatId;
+            const targetUid = btn.dataset.uid;
+            const targetName = btn.dataset.name;
+            for (const m of msgs) {
+                if (isTextMode() && m.type !== "text") {
+                    showToast("SMS Mode can only forward text messages.");
+                    continue;
+                }
+                await persistMessageToChat(targetChatId, buildForwardedPayload(m), targetUid);
+            }
+            closeForward();
+            exitSelectionMode();
+            showToast(`Forwarded to ${targetName}`);
+        };
+    });
+}
+
+function openForward(index) {
+    const msg = chatHistory[index];
+    if (!msg) return;
+    forwardingMessage = msg;
+    openForwardPanel([msg]);
+}
+
+function forwardSelectedMessages() {
+    if (selectedMessages.size === 0) return;
+    const selected = Array.from(selectedMessages)
+        .sort((a, b) => a - b)
+        .map((i) => chatHistory[i])
+        .filter(Boolean);
+    openForwardPanel(selected);
+}
+
+function closeForward() {
+    const panel = document.getElementById("forwardPanel");
+    if (panel) panel.remove();
+    forwardingMessage = null;
+}
+
+document.addEventListener("click", (e) => {
+    const messageMenu = document.getElementById("messageActionMenu");
+    if (selectedMessages.size > 0 && !e.target.closest(".message") && !e.target.closest("#selectionBar")) {
+        exitSelectionMode();
+        return;
+    }
+    if (messageMenu && !e.target.closest("#messageActionMenu")) {
+        closeMessageMenu();
+    }
+    if (attachMenu && attachBtn && !attachMenu.contains(e.target) && !attachBtn.contains(e.target)) {
+        attachMenu.classList.remove("show");
+    }
+});
+
+// =========================================================
+// ATTACHMENTS (DATA MODE ONLY)
+// =========================================================
+if (attachBtn) {
+    attachBtn.addEventListener("click", (e) => {
+        if (blockMediaInSmsMode(e)) return;
+        e.preventDefault();
+        attachMenu?.classList.toggle("show");
+    });
+}
+
+if (galleryBtn) {
+    galleryBtn.addEventListener("click", (e) => {
+        if (blockMediaInSmsMode(e)) return;
+        e.preventDefault();
+        galleryInput?.click();
+        attachMenu?.classList.remove("show");
+    });
+}
+
+if (cameraBtn) {
+    cameraBtn.addEventListener("click", (e) => {
+        if (blockMediaInSmsMode(e)) return;
+        e.preventDefault();
+        cameraInput?.click();
+    });
+}
+
+if (fileBtn) {
+    fileBtn.addEventListener("click", (e) => {
+        if (blockMediaInSmsMode(e)) return;
+        e.preventDefault();
+        fileInput?.click();
+        attachMenu?.classList.remove("show");
+    });
+}
+
+if (galleryInput) {
+    galleryInput.addEventListener("change", function () {
+        const file = this.files && this.files[0];
+        if (!file) return;
+        if (!file.type.startsWith("image/")) {
+            showToast("Please select an image.");
+            this.value = "";
+            return;
+        }
+        prepareImageAttachment(file);
+    });
+}
+
+if (cameraInput) {
+    cameraInput.addEventListener("change", function () {
+        const file = this.files && this.files[0];
+        if (!file) return;
+        if (!file.type.startsWith("image/")) {
+            showToast("Please select an image.");
+            this.value = "";
+            return;
+        }
+        prepareImageAttachment(file);
+    });
+}
+
+if (fileInput) {
+    fileInput.addEventListener("change", function () {
+        const file = this.files && this.files[0];
+        if (!file) return;
+        if (file.size > 650 * 1024) {
+            showToast("File must be under 650 KB for instant sync.");
+            this.value = "";
+            return;
+        }
+        prepareFileAttachment(file);
+    });
+}
+
+async function prepareImageAttachment(file) {
+    try {
+        const compressed = await compressImageFile(file, 900, 0.72);
+        pendingAttachment = {
+            type: "image",
+            image: compressed,
+            fileName: file.name,
+            fileSize: formatFileSize(file.size)
+        };
+        showAttachmentPreview();
+    } catch {
+        showToast("Could not prepare this image.");
+    }
+}
+
+function prepareFileAttachment(file) {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+        pendingAttachment = {
+            type: "file",
+            fileName: file.name,
+            fileSize: formatFileSize(file.size),
+            fileData: e.target.result
+        };
+        showAttachmentPreview();
+    };
+    reader.onerror = () => showToast("Could not read this file.");
+    reader.readAsDataURL(file);
+}
+
+function showAttachmentPreview() {
+    if (!attachmentPreview || !pendingAttachment) return;
+    if (attachmentPreviewContent) {
+        attachmentPreviewContent.innerHTML = pendingAttachment.type === "image"
+            ? `<img src="${escapeHTML(pendingAttachment.image)}" alt="Selected image" class="attachmentPreviewImage">`
+            : `<div class="attachmentFileIcon">📄</div>`;
+    }
+    if (attachmentFileName) attachmentFileName.textContent = pendingAttachment.fileName || "";
+    if (attachmentFileSize) attachmentFileSize.textContent = pendingAttachment.fileSize || "";
+    if (viewOnceCheck) viewOnceCheck.checked = false;
+    attachmentPreview.classList.add("show");
+}
+
+function closeAttachmentPreviewBox() {
+    attachmentPreview?.classList.remove("show");
+    pendingAttachment = null;
+}
+
+if (cancelAttachment) cancelAttachment.onclick = closeAttachmentPreviewBox;
+if (closeAttachmentPreview) closeAttachmentPreview.onclick = closeAttachmentPreviewBox;
+
+if (sendAttachment) {
+    sendAttachment.addEventListener("click", async (e) => {
+        e.preventDefault();
+        if (!pendingAttachment || !currentUser) return;
+        if (isTextMode()) {
+            blockMediaInSmsMode(e);
+            closeAttachmentPreviewBox();
+            return;
+        }
+
+        const isViewOnce = viewOnceCheck && viewOnceCheck.checked;
+        const payload = {
+            type: isViewOnce ? "viewOnce" : pendingAttachment.type,
+            mode: "data",
+            fileName: pendingAttachment.fileName || "",
+            fileSize: pendingAttachment.fileSize || ""
+        };
+
+        if (pendingAttachment.type === "image") {
+            payload.image = pendingAttachment.image;
+        } else {
+            payload.fileData = pendingAttachment.fileData;
+        }
+        if (isViewOnce) payload.opened = false;
+
+        if (replyingTo) {
+            payload.replyTo = replyingTo.id;
+            payload.replyText = replyingTo.preview;
+        }
+
+        const btn = sendAttachment;
+        btn.disabled = true;
+        btn.textContent = "Sending...";
+
+        try {
+            const payloadDataStr = payload.image || payload.fileData || "";
+            if (payloadDataStr.length > 940000) {
+                showToast("File is too large for chat sync. Try a smaller photo or file.");
+                return;
+            }
+            await persistMessageToChat(chatId, payload, partnerInfo.uid);
+            closeAttachmentPreviewBox();
+            if (galleryInput) galleryInput.value = "";
+            if (fileInput) fileInput.value = "";
+            if (cameraInput) cameraInput.value = "";
+            cancelReply();
+        } catch (err) {
+            try {
+                handleFirestoreError(err, OperationType.CREATE, `chats/${chatId}/messages`);
+            } catch {
+                // Structured error already logged
+            }
+            showToast("Failed to send attachment (try a smaller file).");
+        } finally {
+            btn.disabled = false;
+            btn.textContent = "➤ Send";
+        }
+    });
+}
+
+// =========================================================
+// IMAGE & VIEW ONCE VIEWERS
+// =========================================================
+function openImagePreview(index, fromProfile = false) {
+    const msg = chatHistory[index];
+    if (!msg || !msg.image) return;
+    const old = document.getElementById("imageViewer");
+    if (old) old.remove();
+
+    if (!document.getElementById("imgViewerStyle")) {
+        const st = document.createElement("style");
+        st.id = "imgViewerStyle";
+        st.textContent = `
+            .imageViewer{position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.96);display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:0;transition:.22s}
+            .imageViewer.show{opacity:1}
+            .imageViewerTop{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;padding:14px}
+            .imageViewerClose{width:40px;height:40px;border-radius:50%;border:none;background:rgba(255,255,255,.15);color:#fff;font-size:20px;cursor:pointer}
+            .imageViewerBox{width:100%;height:100%;display:flex;align-items:center;justify-content:center;padding:60px 10px 90px}
+            .imageViewerImage{max-width:100%;max-height:100%;object-fit:contain;border-radius:10px}
+            .imageViewerBottom{position:absolute;bottom:0;left:0;right:0;display:flex;justify-content:center;gap:22px;padding:18px;background:linear-gradient(to top,rgba(0,0,0,.7),transparent)}
+            .ivBtn{display:flex;flex-direction:column;align-items:center;gap:4px;background:none;border:none;color:#fff;font-size:12px;cursor:pointer}
+            .ivBtn span:first-child{width:52px;height:52px;border-radius:50%;background:rgba(255,255,255,.15);display:flex;align-items:center;justify-content:center;font-size:22px}
+        `;
+        document.head.appendChild(st);
+    }
+
+    const viewer = document.createElement("div");
+    viewer.id = "imageViewer";
+    viewer.className = "imageViewer";
+    const actions = fromProfile ? "" : `
+        <div class="imageViewerBottom">
+            <button class="ivBtn" data-act="react" type="button"><span>😊</span><b>React</b></button>
+            <button class="ivBtn" data-act="reply" type="button"><span>↩️</span><b>Reply</b></button>
+            <button class="ivBtn" data-act="forward" type="button"><span>↗️</span><b>Forward</b></button>
+        </div>
+    `;
+    viewer.innerHTML = `
+        <div class="imageViewerTop">
+            <button class="imageViewerClose" type="button">✕</button>
+        </div>
+        <div class="imageViewerBox">
+            <img src="${escapeHTML(msg.image)}" class="imageViewerImage" alt="Shared image">
+        </div>
+        ${actions}
+    `;
+    document.body.appendChild(viewer);
+    requestAnimationFrame(() => viewer.classList.add("show"));
+
+    const close = () => viewer.remove();
+    viewer.querySelector(".imageViewerClose").onclick = close;
+    viewer.addEventListener("click", (e) => {
+        if (e.target === viewer || e.target.classList.contains("imageViewerBox")) close();
+    });
+    viewer.querySelectorAll("[data-act]").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const act = btn.getAttribute("data-act");
+            close();
+            if (act === "react") openReactionPicker(index);
+            if (act === "reply") startReply(index);
+            if (act === "forward") openForward(index);
+        });
+    });
+}
+
+async function openViewOnce(index) {
+    const msg = chatHistory[index];
+    if (!msg || msg.type !== "viewOnce" || msg.opened) return;
+
+    await updateDoc(doc(db, "chats", chatId, "messages", msg.id), { opened: true }).catch(() => {});
+
+    const viewer = document.createElement("div");
+    viewer.className = "imageViewer show";
+    viewer.style.cssText = "position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.96);display:flex;flex-direction:column;align-items:center;justify-content:center;";
+    viewer.innerHTML = msg.image
+        ? `<button class="imageViewerClose" style="position:absolute;top:16px;right:16px;width:40px;height:40px;border-radius:50%;border:none;background:rgba(255,255,255,.15);color:#fff;font-size:20px;" type="button">✕</button><img src="${escapeHTML(msg.image)}" style="max-width:92%;max-height:80vh;border-radius:12px;">`
+        : `<button class="imageViewerClose" style="position:absolute;top:16px;right:16px;width:40px;height:40px;border-radius:50%;border:none;background:rgba(255,255,255,.15);color:#fff;font-size:20px;" type="button">✕</button><div style="color:#fff;text-align:center;">📄<br><small>View Once File</small></div>`;
+    document.body.appendChild(viewer);
+    viewer.querySelector(".imageViewerClose").onclick = () => viewer.remove();
+}
+
+// =========================================================
+// VOICE RECORDING & PLAYBACK (DATA MODE)
+// =========================================================
+async function toggleVoiceRecording() {
+    if (isTextMode()) {
+        blockMediaInSmsMode();
+        return;
+    }
+    if (voiceRecording) {
+        stopVoiceRecording();
+        return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === "undefined") {
+        showToast("Voice recording is not supported on this browser.");
+        return;
+    }
+
+    try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const options = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+            ? { mimeType: "audio/webm;codecs=opus", audioBitsPerSecond: 24000 }
+            : undefined;
+        voiceRecorder = options ? new MediaRecorder(stream, options) : new MediaRecorder(stream);
+        voiceAudioChunks = [];
+        voiceRecording = true;
+        voiceRecordingStart = Date.now();
+
+        voiceRecorder.ondataavailable = (e) => {
+            if (e.data && e.data.size > 0) voiceAudioChunks.push(e.data);
+        };
+
+        voiceRecorder.onstop = () => {
+            const elapsed = Math.max(1, Math.floor((Date.now() - voiceRecordingStart) / 1000));
+            const duration = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
+            const mimeType = voiceRecorder?.mimeType || "audio/webm";
+            const blob = new Blob(voiceAudioChunks, { type: mimeType });
+
+            stream.getTracks().forEach((t) => t.stop());
+            voiceRecorder = null;
+            voiceAudioChunks = [];
+
+            if (blob.size === 0) return;
+            if (blob.size > 650 * 1024) {
+                showToast("Voice note too long for instant sync. Keep it shorter.");
+                return;
+            }
+
+            const reader = new FileReader();
+            reader.onload = async () => {
+                await persistMessageToChat(
+                    chatId,
+                    { type: "audio", audio: reader.result, duration, mode: "data" },
+                    partnerInfo.uid
+                );
+            };
+            reader.readAsDataURL(blob);
+        };
+
+        voiceRecorder.start();
+        voiceRecordingTimer = setInterval(() => {
+            if (sendBtn && voiceRecording) {
+                const sec = Math.floor((Date.now() - voiceRecordingStart) / 1000);
+                sendBtn.title = `Recording ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+            }
+        }, 500);
+        updateSendButton();
+    } catch {
+        voiceRecording = false;
+        voiceRecorder = null;
+        updateSendButton();
+        showToast("Microphone permission is needed for voice messages.");
+    }
+}
+
+function stopVoiceRecording() {
+    if (!voiceRecorder || !voiceRecording) return;
+    voiceRecording = false;
+    clearInterval(voiceRecordingTimer);
+    voiceRecordingTimer = null;
+    updateSendButton();
+    if (voiceRecorder.state !== "inactive") {
+        voiceRecorder.stop();
+    }
+}
+
+function playVoiceMessage(audioData, button) {
+    if (!audioData) return;
+    if (currentVoiceAudio && !currentVoiceAudio.paused) {
+        currentVoiceAudio.pause();
+        currentVoiceAudio.currentTime = 0;
+        document.querySelectorAll(".voicePlayBtn").forEach((b) => (b.textContent = "▶"));
+    }
+    if (currentVoiceAudio && currentVoiceAudio.src === audioData) {
+        currentVoiceAudio = null;
+        return;
+    }
+    const audio = new Audio(audioData);
+    currentVoiceAudio = audio;
+    if (button) button.textContent = "⏸";
+    audio.onended = () => {
+        if (button) button.textContent = "▶";
+        currentVoiceAudio = null;
+    };
+    audio.play().catch(() => {
+        if (button) button.textContent = "▶";
+        currentVoiceAudio = null;
+    });
+}
+
+// =========================================================
+// CONTACT PROFILE, MEDIA, WALLPAPER, SEARCH, CALLS
+// =========================================================
+if (contactProfileBtn) contactProfileBtn.addEventListener("click", () => contactProfile?.classList.add("show"));
+if (closeContactProfile) closeContactProfile.addEventListener("click", () => contactProfile?.classList.remove("show"));
+if (profileMediaBtn) profileMediaBtn.addEventListener("click", () => { renderProfileMedia(); profileMediaScreen?.classList.add("show"); });
+if (profileFilesBtn) profileFilesBtn.addEventListener("click", () => { renderProfileMedia(); profileMediaScreen?.classList.add("show"); });
+if (closeProfileMedia) closeProfileMedia.addEventListener("click", () => profileMediaScreen?.classList.remove("show"));
+
+function renderProfileMedia() {
+    if (!profileMediaContent) return;
+    const media = chatHistory.filter((m) => m.type === "image");
+    const files = chatHistory.filter((m) => m.type === "file");
+    const links = chatHistory.filter((m) => m.text && /https?:\/\/|www\./i.test(m.text));
+
+    const activeBtn = document.querySelector(".mediaTab.active");
+    const txt = activeBtn ? activeBtn.textContent.toLowerCase() : "media";
+    const active = txt.includes("file") ? "files" : txt.includes("link") ? "links" : "media";
+
+    if (active === "files") {
+        profileMediaContent.innerHTML = files.length
+            ? files.map((m) => `<div class="profileFileItem"><div>📄</div><div><strong>${escapeHTML(m.fileName || "File")}</strong><br><small>${escapeHTML(m.fileSize || "")}</small></div></div>`).join("")
+            : `<div class="profileEmpty">📁<br>No files yet</div>`;
+        return;
+    }
+    if (active === "links") {
+        profileMediaContent.innerHTML = links.length
+            ? links.map((m) => `<div class="profileFileItem"><div>🔗</div><div><strong style="word-break:break-all">${escapeHTML(m.text)}</strong></div></div>`).join("")
+            : `<div class="profileEmpty">🔗<br>No links yet</div>`;
+        return;
+    }
+    profileMediaContent.innerHTML = `
+        <div class="mediaGrid">
+            ${media.length
+                ? media.map((msg) => `<img src="${escapeHTML(msg.image || "")}" data-real="${chatHistory.indexOf(msg)}" class="profileMediaImage" loading="lazy">`).join("")
+                : `<div class="profileEmpty">🖼️<br>No photos yet</div>`}
+        </div>`;
+    profileMediaContent.querySelectorAll(".profileMediaImage").forEach((img) => {
+        img.onclick = () => openImagePreview(Number(img.dataset.real), true);
+    });
+}
+
+document.querySelectorAll(".mediaTab").forEach((btn) => {
+    btn.addEventListener("click", () => {
+        document.querySelectorAll(".mediaTab").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        renderProfileMedia();
+    });
+});
+
+if (profileNotificationsBtn) {
+    profileNotificationsBtn.addEventListener("click", () => {
+        const key = `notif_${chatId}`;
+        const off = localStorage.getItem(key) === "off";
+        localStorage.setItem(key, off ? "on" : "off");
+        showToast(off ? "Notifications turned on" : "Notifications muted for this chat");
+    });
+}
+
+function applyWallpaper() {
+    if (!messagesEl) return;
+    const wp = localStorage.getItem(`wallpaper_${chatId}`);
+    messagesEl.style.background = wp || "";
+}
+
+if (profileWallpaperBtn) {
+    profileWallpaperBtn.addEventListener("click", () => {
+        openPromptModal("Chat wallpaper (CSS color or gradient)", localStorage.getItem(`wallpaper_${chatId}`) || "", (val) => {
+            localStorage.setItem(`wallpaper_${chatId}`, val || "");
+            applyWallpaper();
+        });
+    });
+}
+
+// Search
+if (chatSearchBtn) chatSearchBtn.addEventListener("click", () => { chatSearchBar?.classList.add("show"); chatSearchInput?.focus(); });
+if (closeChatSearch) closeChatSearch.addEventListener("click", () => { chatSearchBar?.classList.remove("show"); if (chatSearchInput) chatSearchInput.value = ""; clearSearch(); });
+if (chatSearchInput) chatSearchInput.addEventListener("input", function () { performSearch(this.value); });
+
+function performSearch(qStr) {
+    const clean = qStr.trim().toLowerCase();
+    searchMatches = [];
+    searchPosition = 0;
+    if (!clean) {
+        clearSearch();
+        return;
+    }
+    chatHistory.forEach((msg, i) => {
+        if (getMessagePreview(msg).toLowerCase().includes(clean)) searchMatches.push(i);
+    });
+    updateSearchCount();
+    highlightSearchResult();
+}
+
+function updateSearchCount() {
+    if (!chatSearchCount) return;
+    chatSearchCount.textContent = searchMatches.length === 0 ? "0/0" : `${searchPosition + 1}/${searchMatches.length}`;
+}
+
+function highlightSearchResult() {
+    document.querySelectorAll(".currentSearchMatch").forEach((el) => el.classList.remove("currentSearchMatch"));
+    if (searchMatches.length === 0) return;
+    const idx = searchMatches[searchPosition];
+    const msgEl = document.querySelector(`.message[data-index="${idx}"]`);
+    if (!msgEl) return;
+    msgEl.classList.add("currentSearchMatch");
+    msgEl.scrollIntoView({ behavior: "smooth", block: "center" });
+}
+
+function clearSearch() {
+    searchMatches = [];
+    searchPosition = 0;
+    document.querySelectorAll(".currentSearchMatch").forEach((el) => el.classList.remove("currentSearchMatch"));
+    updateSearchCount();
+}
+
+if (chatSearchNext) chatSearchNext.addEventListener("click", () => {
+    if (!searchMatches.length) return;
+    searchPosition = (searchPosition + 1) % searchMatches.length;
+    updateSearchCount();
+    highlightSearchResult();
+});
+if (chatSearchPrev) chatSearchPrev.addEventListener("click", () => {
+    if (!searchMatches.length) return;
+    searchPosition = (searchPosition - 1 + searchMatches.length) % searchMatches.length;
+    updateSearchCount();
+    highlightSearchResult();
+});
+
+// Calls (logged to Firestore)
+async function logCallRecord(callType = "voice") {
+    if (!currentUser || !partnerInfo.uid || partnerInfo.uid === "admin") return;
+    try {
+        await addDoc(collection(db, "calls"), {
+            participants: [currentUser.uid, partnerInfo.uid],
+            callerId: currentUser.uid,
+            callerName: currentUser.name,
+            callerPhoto: currentUser.photo || "",
+            receiverId: partnerInfo.uid,
+            receiverName: partnerInfo.name,
+            receiverPhoto: partnerInfo.photo || "",
+            callType,
+            status: "outgoing",
+            createdAt: serverTimestamp(),
+            createdAtMs: Date.now()
+        });
+    } catch {
+        // Ignore silent call log failures
+    }
+}
+
+if (callBtn) {
+    callBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        if (isTextMode()) {
+            showToast("SMS Mode: Switch to Data Mode to place voice/video calls.");
+            return;
+        }
+        if (!callScreen) return;
+        syncPartnerUI();
+        if (callStatus) callStatus.textContent = "Calling...";
+        callSeconds = 0;
+        if (callTimer) callTimer.textContent = "00:00";
+        clearInterval(callTimerInterval);
+        callTimerInterval = setInterval(() => {
+            callSeconds++;
+            if (callTimer) {
+                callTimer.textContent = `${String(Math.floor(callSeconds / 60)).padStart(2, "0")}:${String(callSeconds % 60).padStart(2, "0")}`;
+            }
+            if (callSeconds === 2 && callStatus) callStatus.textContent = "Ringing...";
+        }, 1000);
+        callScreen.classList.add("show");
+        logCallRecord("voice");
+    });
+}
+
+function endCall() {
+    clearInterval(callTimerInterval);
+    callTimerInterval = null;
+    if (callStatus) callStatus.textContent = "Call ended";
+    setTimeout(() => callScreen?.classList.remove("show"), 300);
+}
+if (closeCallScreen) closeCallScreen.addEventListener("click", endCall);
+if (endCallBtn) endCallBtn.addEventListener("click", endCall);
+if (muteCallBtn) {
+    muteCallBtn.addEventListener("click", () => {
+        callMuted = !callMuted;
+        muteCallBtn.classList.toggle("active", callMuted);
+        const span = muteCallBtn.querySelector("span");
+        if (span) span.textContent = callMuted ? "Unmute" : "Mute";
+    });
+}
+if (speakerCallBtn) {
+    speakerCallBtn.addEventListener("click", () => {
+        callSpeaker = !callSpeaker;
+        speakerCallBtn.classList.toggle("active", callSpeaker);
+        const span = speakerCallBtn.querySelector("span");
+        if (span) span.textContent = callSpeaker ? "Speaker On" : "Speaker";
+    });
+}
+
+// Back button
+if (backBtn) {
+    if (window.self !== window.top) {
+        backBtn.style.display = "none";
+    }
+    backBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        if (contactProfile?.classList.contains("show")) return contactProfile.classList.remove("show");
+        if (profileMediaScreen?.classList.contains("show")) return profileMediaScreen.classList.remove("show");
+        if (callScreen?.classList.contains("show")) return endCall();
+        window.location.href = "home.html";
+    });
+}
+
+// =========================================================
+// REAL-TIME FIRESTORE CHAT SUBSCRIPTION
+// =========================================================
+async function markMessagesRead(docsToMark) {
+    if (!currentUser || !chatId) return;
+    for (const d of docsToMark) {
+        updateDoc(doc(db, "chats", chatId, "messages", d.id), {
+            delivered: true,
+            read: true
+        }).catch(() => {});
+    }
+    updateDoc(doc(db, "chats", chatId), {
+        [`unreadCount.${currentUser.uid}`]: 0
+    }).catch(() => {});
+}
+
+function subscribeToChat() {
+    if (chatDocUnsub) chatDocUnsub();
+    if (messagesUnsub) messagesUnsub();
+
+    const chatRef = doc(db, "chats", chatId);
+    chatDocUnsub = registerSnapshotCleanup(onSnapshot(chatRef, (snap) => {
+        if (!snap.exists()) return;
+        chatMeta = snap.data();
+
+        if (chatMeta.isAdmin) {
+            const adminInfo = chatMeta.participantInfo?.admin || {};
+            partnerInfo = {
+                uid: "admin",
+                name: adminInfo.name || ADMIN_CHAT_NAME,
+                username: adminInfo.username || ADMIN_USERNAME,
+                serialCode: adminInfo.serialCode || "AIZER-0001",
+                photo: adminInfo.photo || ADMIN_PHOTO,
+                status: "Official Admin • Always here"
+            };
+        } else {
+            const pUid = (chatMeta.participants || []).find((id) => id !== currentUser.uid) || "";
+            const pInfo = (chatMeta.participantInfo && chatMeta.participantInfo[pUid]) || {};
+            partnerInfo = {
+                uid: pUid,
+                name: pInfo.name || pInfo.username || "AizerChat User",
+                username: pInfo.username || "",
+                serialCode: pInfo.serialCode || "",
+                photo: pInfo.photo || `https://ui-avatars.com/api/?name=${encodeURIComponent(pInfo.name || "User")}&background=2563EB&color=fff`,
+                status: "Online"
+            };
+        }
+        syncPartnerUI();
+    }, (err) => {
+        try {
+            handleFirestoreError(err, OperationType.GET, `chats/${chatId}`);
+        } catch {
+            // Error details logged cleanly
+        }
+    }));
+
+    const qMsgs = query(
+        collection(db, "chats", chatId, "messages"),
+        orderBy("createdAtMs", "asc")
+    );
+
+    messagesUnsub = registerSnapshotCleanup(onSnapshot(qMsgs, (snapshot) => {
+        const list = [];
+        const toMarkRead = [];
+
+        snapshot.forEach((docSnap) => {
+            const data = docSnap.data();
+            const msg = { id: docSnap.id, ...data };
+            list.push(msg);
+
+            if (data.senderId !== currentUser.uid && (!data.read || !data.delivered)) {
+                toMarkRead.push(docSnap);
+            }
+        });
+
+        chatHistory = list;
+        loadMessages();
+
+        if (toMarkRead.length > 0 || (chatMeta?.unreadCount && chatMeta.unreadCount[currentUser.uid] > 0)) {
+            markMessagesRead(toMarkRead);
+        }
+    }, (err) => {
+        try {
+            handleFirestoreError(err, OperationType.LIST, `chats/${chatId}/messages`);
+        } catch {
+            // Error details logged cleanly
+        }
+    }));
+}
+
+// =========================================================
+// INITIALIZE CHAT
+// =========================================================
+async function initChat() {
+    const session = await requireAuth();
+    if (!session) return;
+    currentUser = session.profile;
+
+    const params = new URLSearchParams(window.location.search);
+    const paramChatId = params.get("chatId");
+    const cachedChatId = localStorage.getItem("currentChatId");
+    const cachedChatName = localStorage.getItem("currentChat");
+
+    if (paramChatId) {
+        chatId = paramChatId;
+    } else if (cachedChatId) {
+        chatId = cachedChatId;
+    } else if (cachedChatName === ADMIN_CHAT_NAME || !cachedChatName) {
+        chatId = getAdminChatId(currentUser.uid);
+    } else {
+        chatId = getAdminChatId(currentUser.uid);
+    }
+
+    // Verify chat exists; fallback to Admin chat if missing
+    const chatSnap = await getDoc(doc(db, "chats", chatId));
+    if (!chatSnap.exists()) {
+        chatId = getAdminChatId(currentUser.uid);
+    }
+
+    localStorage.setItem("currentChatId", chatId);
+
+    const draft = localStorage.getItem("draft_" + chatId);
+    if (draft && messageInput) {
+        messageInput.value = draft;
+        messageInput.style.height = Math.min(messageInput.scrollHeight, 180) + "px";
+    }
+
+    applyWallpaper();
+    updateModeControls();
+    refreshSmsQuotaUI();
+
+    const modePill = document.getElementById("mode-pill");
+    if (modePill) {
+        modePill.addEventListener("click", () => {
+            setTimeout(() => {
+                updateModeControls();
+                syncPartnerUI();
+                refreshSmsQuotaUI();
+            }, 30);
+        });
+    }
+
+    window.addEventListener("storage", (e) => {
+        if (e.key === "textMode") {
+            const txt = e.newValue === "true";
+            document.body.classList.toggle("textMode", txt);
+            document.body.classList.toggle("dataMode", !txt);
+            updateModeControls();
+            syncPartnerUI();
+            refreshSmsQuotaUI();
+        }
+    });
+
+    subscribeToChat();
+}
+
+initChat();

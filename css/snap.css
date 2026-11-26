@@ -1,0 +1,491 @@
+/* ==========================
+AIZERCHAT SNAP PREMIUM UI
+========================== */
+
+.snapPage{
+
+width:100%;
+
+height:100vh;
+
+background:var(--bg);
+
+display:flex;
+
+flex-direction:column;
+
+overflow:hidden;
+
+}
+
+
+
+/* CAMERA AREA */
+
+.cameraView{
+
+flex:1;
+
+display:flex;
+
+justify-content:center;
+
+align-items:center;
+
+background:
+linear-gradient(
+180deg,
+#111 0%,
+#000 100%
+);
+
+position:relative;
+
+}
+
+
+.cameraView video,
+.cameraView img{
+
+width:100%;
+
+height:100%;
+
+object-fit:cover;
+
+}
+
+
+/* TOP CAMERA BAR */
+
+.snapTop{
+
+position:absolute;
+
+top:20px;
+
+left:15px;
+
+right:15px;
+
+display:flex;
+
+justify-content:space-between;
+
+z-index:10;
+
+}
+
+
+.snapTop button{
+
+width:42px;
+
+height:42px;
+
+border-radius:50%;
+
+border:none;
+
+background:rgba(255,255,255,.15);
+
+backdrop-filter:blur(20px);
+
+color:var(--text);
+
+font-size:20px;
+
+}
+
+
+/* FILTER BUTTONS */
+
+.filters{
+
+position:absolute;
+
+bottom:180px;
+
+width:100%;
+
+display:flex;
+
+justify-content:center;
+
+gap:18px;
+
+}
+
+
+.filters button{
+
+width:45px;
+
+height:45px;
+
+border-radius:50%;
+
+border:none;
+
+background:rgba(255,255,255,.15);
+
+backdrop-filter:blur(15px);
+
+color:var(--text);
+
+}
+
+
+/* CAPTURE BUTTON */
+
+.captureBtn{
+
+position:absolute;
+
+bottom:80px;
+
+left:50%;
+
+transform:translateX(-50%);
+
+width:75px;
+
+height:75px;
+
+border-radius:50%;
+
+background:white;
+
+border:8px solid rgba(255,255,255,.3);
+
+box-shadow:0 0 30px rgba(255,255,255,.3);
+
+}
+
+/* =========================================================
+   FLOATING BOTTOM NAV
+   ========================================================= */
+
+.bottomNav {
+
+    position: fixed;
+
+    left: 50%;
+
+    transform: translateX(-50%);
+
+    bottom: 15px;
+
+    width: min(420px, calc(100% - 24px));
+
+    height: 70px;
+
+    display: flex;
+
+    justify-content: space-around;
+
+    align-items: center;
+
+    background: rgba(255,255,255,.08);
+
+    backdrop-filter: blur(25px);
+    -webkit-backdrop-filter: blur(25px);
+
+    border-radius: 25px;
+
+    border: 1px solid rgba(255,255,255,.10);
+
+    box-shadow:
+        0 10px 35px rgba(0,0,0,.25);
+
+    z-index: 1000;
+}
+
+.bottomNav button {
+
+    flex: 1;
+
+    height: 100%;
+
+    background: none;
+
+    border: none;
+
+    display: flex;
+
+    flex-direction: column;
+
+    justify-content: center;
+
+    align-items: center;
+
+    gap: 3px;
+
+    color: var(--sub);
+
+    cursor: pointer;
+
+    transition:
+        color .25s ease,
+        transform .2s ease;
+}
+
+.bottomNav button span {
+    font-size: 10px;
+}
+
+.bottomNav button.active{
+    color:var(--primary);
+    transform:translateY(-4px);
+
+    filter:drop-shadow(0 0 8px var(--primary-glow));
+
+    transition:
+        color .3s ease,
+        filter .3s ease,
+        transform .2s ease;
+}
+
+.cameraView video{
+
+transition:.4s ease;
+
+}
+
+.video{
+position:absolute;
+z-index:1;
+}
+
+.snapTop,
+.filters,
+.captureBtn{
+z-index:5;
+}
+
+.cameraView video{
+    pointer-events:none;
+}
+
+video::-webkit-media-controls{
+display:none !important;
+}
+
+video{
+pointer-events:none;
+}
+
+.snapTopRight{
+    display:flex;
+    align-items:center;
+    gap:10px;
+}
+
+.snapIconLabel{
+    width:42px;
+    height:42px;
+    border-radius:50%;
+    background:rgba(255,255,255,.15);
+    backdrop-filter:blur(20px);
+    color:var(--text);
+    font-size:20px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    cursor:pointer;
+}
+
+.previewImage{
+    position:absolute;
+    inset:0;
+    width:100%;
+    height:100%;
+    object-fit:cover;
+    z-index:8;
+}
+
+.snapPreviewActions{
+    position:absolute;
+    bottom:105px;
+    left:50%;
+    transform:translateX(-50%);
+    display:flex;
+    gap:10px;
+    z-index:12;
+    width:min(390px, calc(100% - 28px));
+    justify-content:center;
+}
+
+.snapActionSecondary,
+.snapActionPrimary,
+.snapActionBlue{
+    border:none;
+    border-radius:16px;
+    padding:11px 14px;
+    color:#fff;
+    font-size:13px;
+    font-weight:600;
+    cursor:pointer;
+    backdrop-filter:blur(16px);
+}
+
+.snapActionSecondary{
+    background:rgba(0,0,0,.65);
+    border:1px solid rgba(255,255,255,.22);
+}
+
+.snapActionPrimary{
+    background:#16a34a;
+}
+
+.snapActionBlue{
+    background:#2563EB;
+}
+
+.cameraFallback{
+    position:absolute;
+    z-index:4;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    gap:12px;
+    text-align:center;
+    color:var(--sub);
+    padding:20px;
+}
+
+.snapFallbackBtn{
+    padding:10px 18px;
+    border-radius:16px;
+    background:var(--primary);
+    color:#fff;
+    font-weight:600;
+    font-size:14px;
+    cursor:pointer;
+}
+
+.snapModalBackdrop{
+    position:fixed;
+    inset:0;
+    background:rgba(0,0,0,.72);
+    backdrop-filter:blur(10px);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    padding:18px;
+    z-index:2000;
+}
+
+.snapModalCard{
+    width:min(380px, 100%);
+    max-height:76vh;
+    background:#151d24;
+    border:1px solid rgba(255,255,255,.12);
+    border-radius:24px;
+    padding:18px;
+    display:flex;
+    flex-direction:column;
+    gap:12px;
+}
+
+.snapModalTop{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+}
+
+.snapModalTop h3{
+    color:var(--text);
+    font-size:17px;
+}
+
+.snapModalClose{
+    width:32px;
+    height:32px;
+    border:none;
+    border-radius:50%;
+    background:rgba(255,255,255,.12);
+    color:var(--text);
+    cursor:pointer;
+}
+
+.snapModalNote{
+    font-size:12px;
+    color:#fbbf24;
+    background:rgba(251,191,36,.12);
+    padding:8px 10px;
+    border-radius:10px;
+}
+
+.snapFriendList{
+    overflow-y:auto;
+    display:flex;
+    flex-direction:column;
+    gap:10px;
+}
+
+.snapFriendRow{
+    display:flex;
+    align-items:center;
+    gap:12px;
+    padding:10px 12px;
+    border-radius:14px;
+    background:rgba(255,255,255,.06);
+}
+
+.snapFriendRow img{
+    width:42px;
+    height:42px;
+    border-radius:50%;
+    object-fit:cover;
+}
+
+.snapFriendRow button{
+    margin-left:auto;
+    border:none;
+    border-radius:12px;
+    padding:8px 12px;
+    background:#2563EB;
+    color:#fff;
+    font-size:12px;
+    font-weight:600;
+    cursor:pointer;
+}
+
+body.light-mode .snapModalCard{
+    background:#FFFFFF;
+    border-color:#E5E7EB;
+}
+
+body.light-mode .snapModalTop h3{
+    color:#111B21;
+}
+
+body.light-mode .snapModalClose{
+    background:#EEF1F5;
+    color:#111B21;
+}
+
+body.light-mode .snapFriendRow{
+    background:#F3F4F6;
+    color:#111B21;
+}
+
+body.light-mode .snapIconLabel{
+    background:#EEF1F5;
+    color:#111B21;
+}
+
+body.light-mode .bottomNav{
+    background:rgba(255,255,255,.90);
+    border-color:#E5E7EB;
+    box-shadow:0 10px 30px rgba(0,0,0,.10);
+}
+
+body.light-mode .bottomNav button{
+    color:#667085;
+}
+
+body.light-mode .bottomNav button.active{
+    color:var(--primary);
+}

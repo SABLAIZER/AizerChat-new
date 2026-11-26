@@ -1,0 +1,634 @@
+/* ==========================
+AIZERCHAT PREMIUM CALLS
+========================== */
+
+.callsScrollArea{
+    width:100%;
+    height:100%;
+    overflow-y:auto;
+    background:var(--bg);
+    scrollbar-width:none;
+}
+
+.callsScrollArea::-webkit-scrollbar{
+    display:none;
+}
+
+.callsPage{
+
+position:static;
+
+padding:4px 15px 115px;
+
+background:transparent;
+
+}
+
+
+/* ==========================
+   CALLS HEADER
+========================== */
+
+.app-header{
+    position:sticky;
+    top:0;
+    z-index:100;
+
+    width:100%;
+
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+
+    padding:14px 18px;
+
+    background:rgba(12,19,23,.86);
+
+    backdrop-filter:blur(26px);
+    -webkit-backdrop-filter:blur(26px);
+
+    border-bottom:1px solid rgba(255,255,255,.06);
+}
+
+.header-left h1{
+    font-size:32px;
+    font-weight:700;
+    color:var(--text);
+}
+
+.header-right{
+    display:flex;
+    align-items:center;
+    gap:12px;
+}
+
+.icon-btn{
+    width:42px;
+    height:42px;
+
+    display:flex;
+    align-items:center;
+    justify-content:center;
+
+    border:none;
+    border-radius:50%;
+
+    background:rgba(255,255,255,.08);
+
+    backdrop-filter:blur(20px);
+    -webkit-backdrop-filter:blur(20px);
+
+    color:var(--text);
+
+    font-size:20px;
+
+    cursor:pointer;
+
+    transition:.25s;
+}
+
+.icon-btn:active{
+    transform:scale(.92);
+}
+
+
+/* ==========================
+SEARCH
+========================== */
+
+.searchContainer{
+
+position:static;
+
+margin:12px 15px 10px;
+
+height:48px;
+
+background:rgba(255,255,255,.08);
+
+border-radius:23px;
+
+display:flex;
+
+align-items:center;
+
+padding: 0 14px;
+
+backdrop-filter:blur(20px);
+
+}
+
+.searchContainer input{
+
+width:100%;
+
+background:none;
+
+border:none;
+
+outline:none;
+
+font-size:15px;
+
+color:var(--text);
+
+}
+
+.searchContainer input::placeholder{
+
+color:var(--sub);
+
+}
+
+
+/* ==========================
+FILTERS
+========================== */
+
+.callTabs{
+
+position:static;
+
+margin:0 15px 12px;
+
+display:flex;
+
+gap:10px;
+
+}
+
+.callTabs button{
+
+flex:1;
+
+height:38px;
+
+border:none;
+
+border-radius:12px;
+
+background:rgba(255,255,255,.08);
+
+color:var(--sub);
+
+cursor:pointer;
+
+font-size: 12px;
+
+font-weight: 600;
+}
+
+.callTabs button.active{
+
+background:var(--primary);
+
+color:var(--text);
+
+}
+
+
+/* ==========================
+CALL CARD
+========================== */
+
+.callCard{
+
+display:flex;
+
+align-items:center;
+
+gap:15px;
+
+padding:14px;
+
+margin-bottom:12px;
+
+border-radius:22px;
+
+background:linear-gradient(135deg, rgba(255,255,255,.075) 0%, rgba(255,255,255,.035) 100%);
+
+border:1px solid rgba(255,255,255,.08);
+
+backdrop-filter:blur(20px);
+-webkit-backdrop-filter:blur(20px);
+
+box-shadow:0 6px 20px rgba(0,0,0,.20);
+
+transition:.3s;
+
+}
+
+.callCard:hover{
+
+transform:translateY(-3px);
+
+}
+
+.callCard img{
+
+width:58px;
+
+height:58px;
+
+border-radius:50%;
+
+object-fit:cover;
+
+}
+
+.callInfo{
+
+flex:1;
+
+}
+
+.callInfo h3{
+
+color:var(--text);
+
+font-size:17px;
+
+margin-bottom:4px;
+
+}
+
+.callInfo p{
+
+font-size:13px;
+
+color:var(--sub);
+
+}
+
+.callBtn{
+
+width:50px;
+
+height:50px;
+
+border:none;
+
+border-radius:50%;
+
+background:var(--primary);
+
+font-size:20px;
+
+color:var(--text);
+
+cursor:pointer;
+
+box-shadow:0 0 20px var(--primary-glow);
+
+}
+
+
+/* ==========================
+NEW CALL
+========================== */
+
+.newCall{
+
+position:fixed;
+
+right:20px;
+
+bottom:91px;
+
+width:55px;
+
+height:55px;
+
+border:none;
+
+border-radius:50%;
+
+background:var(--primary);
+
+color:var(--text);
+
+font-size:32px;
+
+cursor:pointer;
+
+box-shadow:0 0 25px var(--primary-glow);
+
+z-index:80;
+
+}
+
+
+/* =========================================================
+   FLOATING BOTTOM NAV
+   ========================================================= */
+
+.bottomNav {
+
+    position: fixed;
+
+    left: 50%;
+
+    transform: translateX(-50%);
+
+    bottom: 14px;
+
+    width: min(420px, calc(100% - 24px));
+
+    height: 68px;
+
+    display: flex;
+
+    justify-content: space-around;
+
+    align-items: center;
+
+    background: rgba(28,38,46,.76);
+
+    backdrop-filter: blur(26px);
+    -webkit-backdrop-filter: blur(26px);
+
+    border-radius: 26px;
+
+    border: 1px solid rgba(255,255,255,.12);
+
+    box-shadow:
+        0 12px 35px rgba(0,0,0,.38);
+
+    z-index: 1000;
+}
+
+.bottomNav button {
+
+    flex: 1;
+
+    height: 100%;
+
+    background: none;
+
+    border: none;
+
+    display: flex;
+
+    flex-direction: column;
+
+    justify-content: center;
+
+    align-items: center;
+
+    gap: 3px;
+
+    color: var(--sub);
+
+    cursor: pointer;
+
+    transition:
+        color .25s ease,
+        transform .2s ease;
+}
+
+.bottomNav button span {
+    font-size: 10px;
+}
+
+.bottomNav button.active{
+    color:var(--primary);
+    transform:translateY(-4px);
+
+    filter:drop-shadow(0 0 8px var(--primary-glow));
+
+    transition:
+        color .3s ease,
+        filter .3s ease,
+        transform .2s ease;
+}
+
+/* ==========================
+LIGHT MODE
+========================== */
+
+body.light-mode .callsScrollArea,
+body.light-mode .callsPage{
+
+background:#F5F5F5;
+
+}
+
+body.light-mode .searchContainer,
+
+body.light-mode .callCard,
+
+body.light-mode .bottomNav,
+
+body.light-mode .app-header{
+
+background:rgba(255,255,255,.92);
+
+border:1px solid #E6E6E6;
+
+}
+
+body.light-mode .callInfo h3,
+
+body.light-mode .header-left h1{
+
+color:#111;
+
+}
+
+body.light-mode .callInfo p,
+
+body.light-mode .header-left p{
+
+color:#666;
+
+}
+
+body.light-mode input{
+
+color:#111;
+
+}
+body.light-mode .app-header{
+    background:rgba(255,255,255,.85);
+    border-bottom:1px solid #E5E7EB;
+}
+
+body.light-mode .header-left h1{
+    color:#111B21;
+}
+
+body.light-mode .icon-btn{
+    background:#EEF1F5;
+    color:#111B21;
+}
+
+.callsEmptyState{
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    text-align:center;
+    gap:10px;
+    margin:48px auto;
+    max-width:290px;
+    padding:26px 20px;
+    border-radius:22px;
+    background:rgba(255,255,255,.06);
+    border:1px solid rgba(255,255,255,.10);
+}
+
+.callsEmptyIcon{
+    font-size:34px;
+}
+
+.callsEmptyState h3{
+    color:var(--text);
+    font-size:17px;
+}
+
+.callsEmptyState p{
+    color:var(--sub);
+    font-size:13px;
+    line-height:1.45;
+}
+
+.callModalBackdrop{
+    position:fixed;
+    inset:0;
+    background:rgba(0,0,0,.7);
+    backdrop-filter:blur(10px);
+    -webkit-backdrop-filter:blur(10px);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    padding:18px;
+    z-index:2000;
+}
+
+.callModalCard{
+    width:min(380px, 100%);
+    max-height:76vh;
+    background:#151d24;
+    border:1px solid rgba(255,255,255,.12);
+    border-radius:24px;
+    padding:18px;
+    display:flex;
+    flex-direction:column;
+    gap:14px;
+    box-shadow:0 20px 50px rgba(0,0,0,.45);
+}
+
+.callModalTop{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+}
+
+.callModalTop h3{
+    color:var(--text);
+    font-size:18px;
+}
+
+.callModalClose{
+    width:32px;
+    height:32px;
+    border:none;
+    border-radius:50%;
+    background:rgba(255,255,255,.12);
+    color:var(--text);
+    cursor:pointer;
+}
+
+.callFriendList{
+    overflow-y:auto;
+    display:flex;
+    flex-direction:column;
+    gap:10px;
+}
+
+.callFriendRow{
+    display:flex;
+    align-items:center;
+    gap:12px;
+    padding:10px 12px;
+    border-radius:16px;
+    background:rgba(255,255,255,.06);
+}
+
+.callFriendRow img{
+    width:44px;
+    height:44px;
+    border-radius:50%;
+    object-fit:cover;
+}
+
+.callFriendMeta{
+    flex:1;
+    min-width:0;
+}
+
+.callFriendMeta h4{
+    color:var(--text);
+    font-size:14px;
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+}
+
+.callFriendMeta small{
+    color:var(--sub);
+    font-size:12px;
+}
+
+.callFriendActions{
+    display:flex;
+    gap:8px;
+}
+
+.callFriendActions button{
+    width:36px;
+    height:36px;
+    border:none;
+    border-radius:50%;
+    background:var(--primary);
+    color:#fff;
+    cursor:pointer;
+    font-size:15px;
+}
+
+body.light-mode .callModalCard{
+    background:#fff;
+    border-color:#E5E7EB;
+}
+
+body.light-mode .callModalTop h3,
+body.light-mode .callsEmptyState h3{
+    color:#111B21;
+}
+
+body.light-mode .callModalClose{
+    background:#EEF1F5;
+    color:#111B21;
+}
+
+body.light-mode .callTabs button{
+    background:#EEF1F5;
+    color:#4B5563;
+}
+
+body.light-mode .callTabs button.active{
+    background:var(--primary);
+    color:#FFFFFF;
+}
+
+body.light-mode .callFriendRow,
+body.light-mode .callsEmptyState{
+    background:rgba(0,0,0,.04);
+    border-color:#E5E7EB;
+}
+
+body.light-mode .callFriendMeta h4{
+    color:#111B21;
+}
+
+
+

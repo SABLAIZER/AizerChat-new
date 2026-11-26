@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AizerChat</title>
+<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/splash.css">
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600;700&display=swap" rel="stylesheet">
+<script src="js/theme.js"></script>
+</head>
+<body>
+
+<div class="splashScreen">
+    <div class="logoBox">
+        <div class="logoA">A</div>
+    </div>
+    <h1>AizerChat</h1>
+    <p>Fast • Smart • Connected</p>
+    <div class="loader">
+        <div class="loaderBar"></div>
+    </div>
+</div>
+
+<script type="module">
+import { auth, onAuthStateChanged, getUserProfile, getCachedUser, saveUserToLocalCache, ensureAdminChat } from "./js/aizer-core.js";
+
+if (window.location.pathname.includes("index.html") || window.location.pathname.endsWith("/")) {
+    let routed = false;
+    const minWait = new Promise((r) => setTimeout(r, 1500));
+
+    onAuthStateChanged(auth, async (firebaseUser) => {
+        if (routed) return;
+        routed = true;
+        await minWait;
+
+        if (!firebaseUser) {
+            window.location.href = "login.html";
+            return;
+        }
+        try {
+            const profile = await getUserProfile(firebaseUser.uid);
+            if (profile && profile.username && profile.serialCode) {
+                saveUserToLocalCache(profile);
+                try {
+                    await ensureAdminChat(profile);
+                } catch (adminErr) {
+                    console.warn("Splash admin chat notice:", adminErr?.message || adminErr);
+                }
+                window.location.href = "home.html";
+            } else {
+                window.location.href = "login.html?setup=username";
+            }
+        } catch (err) {
+            console.warn("Splash auth check notice:", err?.message || err);
+            const cached = getCachedUser();
+            if (cached.uid === firebaseUser.uid && cached.username && cached.serialCode) {
+                window.location.href = "home.html";
+            } else {
+                window.location.href = "login.html";
+            }
+        }
+    });
+}
+</script>
+
+</body>
+</html>

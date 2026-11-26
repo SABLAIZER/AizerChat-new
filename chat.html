@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AizerChat Chat</title>
+<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/chat.css">
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+</head>
+
+<body>
+
+<div class="app">
+    <div class="chatPage">
+
+        <!-- CHAT HEADER -->
+        <header class="chatHeader">
+            <button id="backBtn" class="chatBackBtn" type="button">←</button>
+
+            <button id="contactProfileBtn" type="button" style="padding:0;border:none;background:transparent;cursor:pointer;">
+                <img id="contactAvatar" src="images/profile.jpg" alt="Contact">
+            </button>
+
+            <div class="contactInfo" style="cursor:pointer;" onclick="document.getElementById('contactProfileBtn').click()">
+                <h3 id="contactName">AizerChat</h3>
+                <small id="contactStatus">Connecting...</small>
+            </div>
+
+            <div class="chatActions">
+                <button id="mode-pill" class="mode-pill data" type="button" title="Switch Data / SMS Mode" style="width:auto;height:30px;padding:0 9px;border-radius:15px;font-size:11px;display:flex;align-items:center;gap:4px;">
+                    <span>🔵</span><span>Data</span>
+                </button>
+                <button id="chatSearchBtn" title="Search" type="button">🔎</button>
+                <button id="callBtn" title="Call" type="button">☎</button>
+            </div>
+        </header>
+
+        <!-- SMS MODE QUOTA BAR -->
+        <div id="smsQuotaBar" class="smsQuotaBar">
+            <span id="smsQuotaText">🟢 SMS Mode: 10 free left today</span>
+            <button id="smsTopupOpenBtn" class="smsTopupBtn" type="button">+ 1₵ = 30 SMS</button>
+        </div>
+
+        <!-- SEARCH BAR -->
+        <div id="chatSearchBar" class="chatSearchBar">
+            <button id="closeChatSearch" type="button">✕</button>
+            <input
+                id="chatSearchInput"
+                type="text"
+                placeholder="Search messages..."
+                autocomplete="off"
+            >
+            <span id="chatSearchCount">0/0</span>
+            <button id="chatSearchPrev" type="button">↑</button>
+            <button id="chatSearchNext" type="button">↓</button>
+        </div>
+
+        <!-- MESSAGES -->
+        <main id="messages"></main>
+
+        <!-- TYPING INDICATOR -->
+        <div id="typingIndicator" class="typingIndicator">
+            <span></span>
+            <span></span>
+            <span></span>
+            <label id="typingText">Typing...</label>
+        </div>
+
+        <!-- ATTACHMENT MENU -->
+        <div id="attachMenu" class="attachMenu">
+            <button id="galleryBtn" type="button">🖼️ Gallery</button>
+            <button id="fileBtn" type="button">📄 File</button>
+        </div>
+
+        <input type="file" id="galleryInput" accept="image/*" hidden>
+        <input type="file" id="fileInput" hidden>
+        <input type="file" id="cameraInput" accept="image/*" capture="environment" hidden>
+
+        <!-- REPLY PREVIEW -->
+        <div id="replyPreview" class="replyPreview">
+            <div class="replyPreviewBar"></div>
+            <div class="replyPreviewContent">
+                <div id="replyPreviewTitle" class="replyPreviewTitle">Replying</div>
+                <div id="replyPreviewText" class="replyPreviewText"></div>
+            </div>
+            <button id="replyPreviewClose" class="replyPreviewClose" type="button">✕</button>
+        </div>
+
+        <!-- MESSAGE BAR -->
+        <div class="messageBar">
+            <button id="attachBtn" class="chatToolBtn" type="button" aria-label="Attachments">📎</button>
+            <button id="cameraBtn" class="chatToolBtn" type="button" aria-label="Camera">📷</button>
+            <textarea id="messageInput" placeholder="Message..." rows="1"></textarea>
+            <button id="sendBtn" type="button" aria-label="Voice message">🎙️</button>
+        </div>
+
+    </div>
+</div>
+
+<!-- CONTACT PROFILE -->
+<div id="contactProfile" class="contactProfile">
+    <div class="contactProfileHeader">
+        <button id="closeContactProfile" class="profileBackBtn" type="button">←</button>
+        <strong>Contact info</strong>
+    </div>
+
+    <div class="contactProfileMain">
+        <img id="profileAvatar" src="images/profile.jpg" alt="Profile">
+        <h2 id="profileName">Contact</h2>
+        <p id="profileHandle" style="color:var(--primary);font-size:13px;"></p>
+        <p id="profileStatus" style="color:var(--sub);font-size:12px;">Online</p>
+    </div>
+
+    <div class="profileOptions">
+        <button id="profileMediaBtn" type="button">
+            <span>🖼️</span>
+            <div>
+                <strong>Media, links and files</strong>
+                <small>Photos, documents, links</small>
+            </div>
+            <b>›</b>
+        </button>
+
+        <button id="profileNotificationsBtn" type="button">
+            <span>🔔</span>
+            <div>
+                <strong>Notifications</strong>
+                <small>Message notifications</small>
+            </div>
+            <b>›</b>
+        </button>
+
+        <button id="profileWallpaperBtn" type="button">
+            <span>🎨</span>
+            <div>
+                <strong>Chat wallpaper</strong>
+                <small>Change chat background</small>
+            </div>
+            <b>›</b>
+        </button>
+
+        <button id="profileFilesBtn" type="button">
+            <span>📄</span>
+            <div>
+                <strong>Files</strong>
+                <small>Shared files in this chat</small>
+            </div>
+            <b>›</b>
+        </button>
+    </div>
+</div>
+
+<!-- MEDIA, LINKS AND FILES -->
+<div id="profileMediaScreen" class="profileSubScreen">
+    <div class="profileSubHeader">
+        <button id="closeProfileMedia" type="button">←</button>
+        <strong>Media, links and files</strong>
+    </div>
+    <div class="mediaTabs">
+        <button class="mediaTab active" data-tab="media" type="button">Media</button>
+        <button class="mediaTab" data-tab="files" type="button">Files</button>
+        <button class="mediaTab" data-tab="links" type="button">Links</button>
+    </div>
+    <div id="profileMediaContent" class="profileMediaContent"></div>
+</div>
+
+<!-- ATTACHMENT PREVIEW -->
+<div id="attachmentPreview" class="attachmentPreview">
+    <div class="attachmentPreviewBox">
+        <button id="closeAttachmentPreview" class="previewClose" type="button">✕</button>
+        <div id="attachmentPreviewContent" class="attachmentPreviewContent"></div>
+        <div class="previewInfo">
+            <div id="attachmentFileName"></div>
+            <div id="attachmentFileSize"></div>
+        </div>
+        <label class="viewOnceOption">
+            <input type="checkbox" id="viewOnceCheck">
+            <span>👁 View once</span>
+        </label>
+        <div class="previewActions">
+            <button id="cancelAttachment" class="previewCancel" type="button">Cancel</button>
+            <button id="sendAttachment" class="previewSend" type="button">➤ Send</button>
+        </div>
+    </div>
+</div>
+
+<!-- CALL SCREEN -->
+<div id="callScreen" class="callScreen">
+    <div class="callTop">
+        <button id="closeCallScreen" type="button" class="callBackBtn">↓</button>
+    </div>
+    <div class="callInfo">
+        <img id="callAvatar" src="images/profile.jpg" alt="Contact">
+        <h2 id="callName">Contact</h2>
+        <p id="callStatus">Calling...</p>
+        <span id="callTimer">00:00</span>
+    </div>
+    <div class="callControls">
+        <button id="muteCallBtn" type="button" class="callControlBtn">
+            🎙️
+            <span>Mute</span>
+        </button>
+        <button id="speakerCallBtn" type="button" class="callControlBtn">
+            🔊
+            <span>Speaker</span>
+        </button>
+        <button id="endCallBtn" type="button" class="endCallBtn">
+            ☎
+            <span>End</span>
+        </button>
+    </div>
+</div>
+
+<!-- SMS TOP-UP MODAL -->
+<div id="smsTopupModal" class="smsModalBackdrop">
+    <div class="smsModalCard">
+        <h3>SMS Credits</h3>
+        <p id="smsModalDesc">
+            You get 10 free SMS every day. Top up anytime: 1 cedi = 30 SMS.
+        </p>
+        <div class="smsModalActions">
+            <button id="smsModalCancel" class="smsModalCancel" type="button">Close</button>
+            <button id="smsModalBuy" class="smsModalBuy" type="button">Buy 30 SMS (1₵)</button>
+        </div>
+    </div>
+</div>
+
+<script src="js/app.js"></script>
+<script src="js/theme.js"></script>
+<script type="module" src="js/chat.js"></script>
+
+</body>
+</html>

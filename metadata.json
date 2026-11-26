@@ -1,0 +1,6 @@
+{
+  "name": "AizerChat V3",
+  "description": "Fast, smart, connected messaging PWA with Data/Text modes, DayView stories, Snap camera, voice notes, and Firebase chat sync.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

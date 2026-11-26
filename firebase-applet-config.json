@@ -1,0 +1,12 @@
+{
+  "projectId": "aizerchat",
+  "appId": "1:465734449291:web:e81c2d4403d310d8c27c8e",
+  "apiKey": "AIzaSyCXm-aatIqO3N0VYJVuMOMhjgzt0W0_EAY",
+  "authDomain": "aizerchat.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-aizerchatv3-f1f01ba0-4285-4050-9581-29e69f0a0cfa",
+  "storageBucket": "aizerchat.firebasestorage.app",
+  "messagingSenderId": "465734449291",
+  "measurementId": "",
+  "oAuthClientId": "465734449291-2sljk601muj700gna11qortebqv79beh.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
+}

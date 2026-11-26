@@ -1,0 +1,578 @@
+/* =================================
+   AIZERCHAT PROFILE
+   CLEAN PREMIUM UI
+================================= */
+
+/* PROFILE PAGE */
+
+.profilePage {
+    width: 100%;
+    height: 100%;
+    background: var(--bg);
+    overflow-y: auto;
+    scrollbar-width: none;
+}
+
+.profilePage::-webkit-scrollbar {
+    display: none;
+}
+
+.profileContent {
+    padding: 18px 20px 100px;
+}
+
+
+/* PROFILE HEADER */
+
+.profileHeader {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+
+    padding: 25px 20px;
+
+    background: linear-gradient(135deg, rgba(255,255,255,.075) 0%, rgba(255,255,255,.035) 100%);
+
+    backdrop-filter: blur(25px);
+    -webkit-backdrop-filter: blur(25px);
+
+    border: 1px solid rgba(255,255,255,.08);
+    border-radius: 24px;
+}
+
+
+/* PROFILE IMAGE */
+
+.profileImageBox {
+    position: relative;
+}
+
+.profileImageBox img {
+    width: 120px;
+    height: 120px;
+
+    border-radius: 50%;
+
+    object-fit: cover;
+
+    border: 3px solid var(--primary);
+
+    box-shadow:
+        0 0 25px var(--primary-glow);
+}
+
+
+/* EDIT PHOTO */
+
+.editPhoto {
+    position: absolute;
+
+    right: 3px;
+    bottom: 3px;
+
+    width: 36px;
+    height: 36px;
+
+    border: 2px solid var(--card);
+    border-radius: 50%;
+
+    background: var(--primary);
+    color: white;
+
+    font-size: 22px;
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    cursor: pointer;
+}
+
+
+/* NAME */
+
+.profileHeader h2 {
+    margin-top: 15px;
+
+    font-size: 24px;
+    font-weight: 600;
+
+    color: var(--text);
+}
+
+
+/* SUBTITLE */
+
+.profileHeader p {
+    margin-top: 5px;
+
+    font-size: 14px;
+
+    color: var(--sub);
+}
+
+
+/* SETTINGS LIST */
+
+.profileMenu {
+    margin-top: 20px;
+}
+
+
+/* SETTINGS CARD */
+
+.settingsCard {
+    width: 100%;
+
+    min-height: 68px;
+
+    margin-bottom: 12px;
+
+    padding: 12px 15px;
+
+    display: flex;
+    align-items: center;
+
+    gap: 15px;
+
+    background: linear-gradient(135deg, rgba(255,255,255,.075) 0%, rgba(255,255,255,.035) 100%);
+
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+
+    border: 1px solid rgba(255,255,255,.08);
+
+    border-radius: 22px;
+
+    color: var(--text);
+
+    transition: .25s;
+
+    cursor: pointer;
+}
+
+.settingsCard:active {
+    transform: scale(.98);
+}
+
+
+/* SETTINGS ICON */
+
+.settingsIcon {
+    flex-shrink: 0;
+
+    width: 42px;
+    height: 42px;
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    border-radius: 50%;
+
+    background: rgba(255,255,255,.10);
+
+    font-size: 20px;
+}
+
+
+/* SETTINGS TEXT */
+
+.settingsCard h3 {
+    font-size: 16px;
+    font-weight: 600;
+
+    color: var(--text);
+}
+
+.settingsCard p {
+    margin-top: 4px;
+
+    font-size: 13px;
+
+    color: var(--sub);
+}
+
+
+/* =================================
+   PROFILE HEADER
+   SAME STYLE AS CALLS / HOME
+================================= */
+
+.profilePage ~ .bottomNav {
+    z-index: 1000;
+}
+
+
+/* =================================
+   LIGHT MODE
+================================= */
+
+body.light-mode .profilePage {
+    background: #F5F7FB;
+}
+
+body.light-mode .profileHeader {
+    background: rgba(255,255,255,.90);
+
+    border: 1px solid #E5E7EB;
+
+    box-shadow:
+        0 8px 25px rgba(0,0,0,.05);
+}
+
+body.light-mode .settingsCard {
+    background: rgba(255,255,255,.90);
+
+    border: 1px solid #E5E7EB;
+
+    box-shadow:
+        0 5px 15px rgba(0,0,0,.04);
+}
+
+body.light-mode .settingsIcon {
+    background: #EEF1F5;
+}
+
+body.light-mode .profileHeader h2,
+body.light-mode .settingsCard h3 {
+    color: #111B21;
+}
+
+body.light-mode .profileHeader p,
+body.light-mode .settingsCard p {
+    color: #666;
+}
+
+
+/* =================================
+   PROFILE HEADER BUTTONS
+================================= */
+
+.profilePage .icon-btn,
+.profilePage .iconBtn {
+    width: 42px;
+    height: 42px;
+
+    border: none;
+    border-radius: 50%;
+
+    background: rgba(255,255,255,.08);
+
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+
+    color: var(--text);
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    font-size: 20px;
+
+    cursor: pointer;
+}
+
+body.light-mode .profilePage .icon-btn,
+body.light-mode .profilePage .iconBtn {
+    background: #EEF1F5;
+    color: #111B21;
+}
+
+.profile-title{
+    display:flex;
+    flex-direction:row;
+    align-items:center;
+    gap:12px;
+}
+
+.profile-title h1{
+    margin:0;
+}
+
+.profile-title .iconBtn{
+    width:42px;
+    height:42px;
+
+    display:flex;
+    align-items:center;
+    justify-content:center;
+
+    border:none;
+    border-radius:50%;
+
+    background:rgba(255,255,255,.08);
+
+    backdrop-filter:blur(20px);
+    -webkit-backdrop-filter:blur(20px);
+
+    color:var(--text);
+
+    font-size:22px;
+}
+
+body.light-mode .profile-title .iconBtn{
+    background:#EEF1F5;
+    color:#111B21;
+}
+
+.app-header{
+    position:sticky;
+    top:0;
+    z-index:100;
+
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+
+    padding:16px 18px;
+
+    background:rgba(12,19,23,.86);
+
+    backdrop-filter:blur(26px);
+    -webkit-backdrop-filter:blur(26px);
+
+    border-bottom:1px solid rgba(255,255,255,.06);
+}
+
+
+.header-left{
+    display:flex;
+    flex-direction:row;
+    align-items:center;
+    gap:12px;
+}
+
+
+.header-right{
+    display:flex;
+    align-items:center;
+    margin-left:auto;
+}
+
+.icon-btn{
+    width:42px;
+    height:42px;
+
+    display:flex;
+    align-items:center;
+    justify-content:center;
+
+    border:none;
+    border-radius:50%;
+
+    background:rgba(255,255,255,.08);
+
+    backdrop-filter:blur(20px);
+    -webkit-backdrop-filter:blur(20px);
+
+    color:white;
+
+    font-size:20px;
+
+    cursor:pointer;
+
+    transition:.25s;
+}
+
+.icon-btn:active{
+    transform:scale(.92);
+}
+
+
+/* ==========================
+LOGOUT
+========================== */
+
+.logoutCard{
+
+    cursor:pointer;
+
+    transition:.25s;
+
+}
+
+.logoutCard h3{
+
+    color:#ff5c5c;
+
+}
+
+.logoutCard:hover{
+
+    transform:translateX(5px);
+
+    background:rgba(255,80,80,.10);
+
+}
+
+.identityBadges{
+    margin-top:14px;
+    display:flex;
+    flex-wrap:wrap;
+    justify-content:center;
+    gap:8px;
+}
+
+.identityPill{
+    display:inline-flex;
+    align-items:center;
+    gap:8px;
+    padding:7px 12px;
+    border-radius:16px;
+    border:1px solid rgba(255,255,255,.14);
+    background:rgba(255,255,255,.08);
+    color:var(--text);
+    font-size:13px;
+    font-weight:600;
+    cursor:pointer;
+}
+
+.identityPill small{
+    font-size:11px;
+    color:var(--primary);
+    font-weight:700;
+}
+
+.buySmsBtn{
+    flex-shrink:0;
+    border:none;
+    border-radius:14px;
+    padding:9px 12px;
+    background:#16a34a;
+    color:#fff;
+    font-size:12px;
+    font-weight:700;
+    cursor:pointer;
+}
+
+.profileModalBackdrop{
+    position:fixed;
+    inset:0;
+    background:rgba(0,0,0,.7);
+    backdrop-filter:blur(10px);
+    -webkit-backdrop-filter:blur(10px);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    padding:18px;
+    z-index:2000;
+}
+
+.profileModalCard{
+    width:min(360px, 100%);
+    background:#151d24;
+    border:1px solid rgba(255,255,255,.14);
+    border-radius:22px;
+    padding:20px;
+    display:flex;
+    flex-direction:column;
+    gap:14px;
+    box-shadow:0 20px 45px rgba(0,0,0,.45);
+}
+
+.profileModalCard h3{
+    color:var(--text);
+    font-size:18px;
+}
+
+.profileModalCard input{
+    width:100%;
+    height:44px;
+    border-radius:14px;
+    border:1px solid rgba(255,255,255,.16);
+    background:rgba(255,255,255,.06);
+    color:var(--text);
+    padding:0 14px;
+    font-size:15px;
+    outline:none;
+}
+
+.profileModalActions{
+    display:flex;
+    justify-content:flex-end;
+    gap:10px;
+}
+
+.profileSecondaryBtn,
+.profilePrimaryBtn,
+.profileDangerBtn{
+    border:none;
+    border-radius:14px;
+    padding:10px 16px;
+    font-size:14px;
+    font-weight:600;
+    cursor:pointer;
+}
+
+.profileSecondaryBtn{
+    background:rgba(255,255,255,.12);
+    color:var(--text);
+}
+
+.profilePrimaryBtn{
+    background:var(--primary);
+    color:#fff;
+}
+
+.profileDangerBtn{
+    background:#dc2626;
+    color:#fff;
+}
+
+body.light-mode .app-header{
+    background:rgba(255,255,255,.88);
+    border-bottom:1px solid #E5E7EB;
+}
+
+body.light-mode .header-left h1{
+    color:#111B21;
+}
+
+body.light-mode .icon-btn{
+    background:#EEF1F5;
+    color:#111B21;
+}
+
+body.light-mode .bottomNav{
+    background:rgba(255,255,255,.90);
+    border-color:#E5E7EB;
+    box-shadow:0 10px 30px rgba(0,0,0,.10);
+}
+
+body.light-mode .bottomNav button{
+    color:#667085;
+}
+
+body.light-mode .bottomNav button.active{
+    color:var(--primary);
+}
+
+body.light-mode .identityPill{
+    background:rgba(0,0,0,.05);
+    border-color:#D1D5DB;
+    color:#111B21;
+}
+
+body.light-mode .profileModalCard{
+    background:#fff;
+    border-color:#E5E7EB;
+}
+
+body.light-mode .profileModalCard h3{
+    color:#111B21;
+}
+
+body.light-mode .profileSecondaryBtn{
+    background:#EEF1F5;
+    color:#111B21;
+}
+
+body.light-mode .profileModalCard input{
+    background:#F3F4F6;
+    border-color:#D1D5DB;
+    color:#111B21;
+}
+
+

@@ -1,0 +1,287 @@
+/*=================================
+AIZERCHAT V3
+style.css
+HOME DESIGN PART 1
+================================= */
+:root{
+
+--bg:#0C1317;
+--card:#11191E;
+--header:#0C1317;
+--line:rgba(255,255,255,.09);
+
+--primary:#25D366;
+--primary-dark:#1DA851;
+--primary-glow:rgba(37,211,102,.42);
+--text:#FFFFFF;
+--sub:#8E9BA3;
+
+--shadow:0 12px 38px rgba(0,0,0,.45);
+
+--radius:20px;
+
+}
+
+
+/* ==========================
+GLOBAL LAYOUT
+========================== */
+
+*{
+    margin:0;
+    padding:0;
+    box-sizing:border-box;
+    font-family:'Poppins',sans-serif;
+}
+
+html,
+body{
+    width:100%;
+    height:100%;
+}
+
+body{
+    background:linear-gradient(
+        180deg,
+        #070C10 0%,
+        #0B1115 50%,
+        #0F171C 100%
+    );
+
+    color:var(--text);
+
+    display:flex;
+    justify-content:center;
+
+    overflow:hidden;
+}
+
+.app{
+    width:100%;
+    max-width:430px;
+    height:100vh;
+
+    background:var(--card);
+
+    position:relative;
+
+    overflow:hidden;
+
+    box-shadow:var(--shadow);
+}
+/* ==========================
+AIZERCHAT MODES
+========================== */
+
+body.dataMode{
+
+--primary:#007AFF;
+--primary-glow:rgba(0,122,255,.42);
+
+}
+
+body.textMode{
+
+--primary:#25D366;
+--primary-glow:rgba(37,211,102,.42);
+
+}
+
+.mode-pill{
+
+background:rgba(255,255,255,.08);
+
+color:var(--primary);
+
+box-shadow:0 0 18px var(--primary-glow);
+
+transition:all .35s ease;
+
+}
+
+body.dataMode .mode-pill{
+background:rgba(0,122,255,.16);
+border:1px solid rgba(10,132,255,.52);
+color:#3B9BFF;
+}
+
+body.textMode .mode-pill{
+background:rgba(37,211,102,.16);
+border:1px solid rgba(37,211,102,.52);
+color:#25D366;
+}
+
+body.light-mode.dataMode .mode-pill{
+background:rgba(0,122,255,.12);
+border-color:rgba(0,122,255,.42);
+color:#007AFF;
+}
+
+body.light-mode.textMode .mode-pill{
+background:rgba(37,211,102,.14);
+border-color:rgba(37,211,102,.45);
+color:#16A34A;
+}
+
+.mode-glow{
+
+animation:modePulse 2s infinite;
+
+}
+
+@keyframes modePulse{
+
+0%{
+
+box-shadow:0 0 10px var(--primary-glow);
+
+}
+
+50%{
+
+box-shadow:0 0 28px var(--primary-glow);
+
+}
+
+100%{
+
+box-shadow:0 0 10px var(--primary-glow);
+
+}
+
+}
+
+/* ==========================
+   GLOBAL LIGHT MODE
+========================== */
+
+html.light-mode,
+body.light-mode {
+    --bg: #F5F7FB;
+    --card: #FFFFFF;
+    --header: rgba(255,255,255,.92);
+    --text: #111B21;
+    --sub: #667085;
+    --line: #E5E7EB;
+    --shadow: 0 12px 32px rgba(15, 23, 42, .08);
+
+    background: #F5F7FB;
+    color: #111B21;
+}
+
+body.light-mode .app {
+    background: #FFFFFF;
+}
+
+body.light-mode .app-header {
+    background: rgba(255,255,255,.88);
+    backdrop-filter: blur(25px);
+    -webkit-backdrop-filter: blur(25px);
+    border-bottom: 1px solid #E5E7EB;
+}
+
+body.light-mode .header-left h1 {
+    color: #111B21;
+}
+
+body.light-mode .searchContainer {
+    background: #EEF1F5;
+    border-color: #E1E5EA;
+}
+
+body.light-mode .searchContainer input {
+    color: #111B21;
+}
+
+body.light-mode .searchContainer input::placeholder {
+    color: #777;
+}
+
+body.light-mode .chatCard {
+    background: #FFFFFF;
+    border: 1px solid #E8E8E8;
+    box-shadow: 0 5px 15px rgba(0,0,0,.05);
+}
+
+body.light-mode .chatInfo h3 {
+    color: #111B21;
+}
+
+body.light-mode .chatInfo p {
+    color: #6B7280;
+}
+
+body.light-mode .bottomNav {
+    background: rgba(255,255,255,.90);
+    border: 1px solid #E5E7EB;
+    box-shadow: 0 10px 30px rgba(0,0,0,.10);
+}
+
+body.light-mode .bottomNav button {
+    color: #6B7280;
+}
+
+body.light-mode .bottomNav button.active {
+    color: var(--primary);
+}
+
+body.light-mode .icon-btn,
+body.light-mode .themeBtn,
+body.light-mode .filters button,
+body.light-mode .snapTop button {
+    background: #EEF1F5;
+    color: #111B21;
+}
+
+body.light-mode .tabs button {
+    background: #EEF1F5;
+    color: #111B21;
+}
+
+body.light-mode .tabs .active {
+    background: var(--primary);
+    color: #FFFFFF;
+}
+
+body.light-mode .callsPage,
+body.light-mode .snapPage,
+body.light-mode .dayView,
+body.light-mode .profilePage,
+body.light-mode .chatPage,
+body.light-mode .addFriendPage {
+    background: #F5F7FB;
+    color: #111B21;
+}
+
+body.light-mode .callCard,
+body.light-mode .dayBottom input,
+body.light-mode .cameraControls,
+body.light-mode .glass {
+    background: rgba(255,255,255,.92);
+    color: #111B21;
+    border: 1px solid #E5E7EB;
+}
+
+body.light-mode .callInfo h3,
+body.light-mode .dayUser h3,
+body.light-mode #dayText {
+    color: #111B21;
+}
+
+body.light-mode .callInfo p,
+body.light-mode .dayUser small {
+    color: #667085;
+}
+
+.primaryBtn{
+    background:var(--primary);
+}
+
+.badge{
+    background:#25D366;
+    color:#07140B;
+}
+
+.onlineDot{
+    background:#25D366;
+}

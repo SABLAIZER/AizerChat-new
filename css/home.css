@@ -1,0 +1,1057 @@
+/* =========================================================
+   AIZERCHAT V3 — PREMIUM HOME
+   HOME-SPECIFIC STYLES
+   ========================================================= */
+
+
+/* =========================================================
+   HOME APP
+   ========================================================= */
+
+   .app {
+    position: relative;
+    width: 100%;
+    max-width: 430px;
+    height: 100vh;
+
+    overflow: hidden;
+
+    background: var(--bg);
+}
+
+.homeSidebar{
+    width:100%;
+    height:100%;
+    display:flex;
+    flex-direction:column;
+    overflow:hidden;
+    background:var(--bg);
+}
+
+.homeScrollArea{
+    flex:1;
+    min-height:0;
+    overflow-y:auto;
+    scrollbar-width:none;
+    background:var(--bg);
+}
+
+.homeScrollArea::-webkit-scrollbar{
+    display:none;
+}
+
+.app-header{
+    position:sticky;
+    top:0;
+    z-index:100;
+
+    width:100%;
+
+    display:flex;
+    flex-direction:column;
+    align-items:stretch;
+
+    padding:10px 14px 10px;
+
+    background:rgba(12,19,23,.86);
+
+    backdrop-filter:blur(26px);
+    -webkit-backdrop-filter:blur(26px);
+
+    border-bottom:1px solid rgba(255,255,255,.06);
+}
+
+.header-top-row{
+    display:flex;
+    justify-content:space-between;
+    align-items:center;
+    width:100%;
+}
+
+.header-mode-row{
+    display:flex;
+    align-items:center;
+    width:100%;
+    margin-top:4px;
+}
+
+.header-left{
+    display:flex;
+    align-items:center;
+    gap:10px;
+}
+
+.header-left h1{
+    font-size:29px;
+    font-weight:700;
+    letter-spacing:-0.3px;
+    color:var(--text);
+}
+
+.header-right{
+    display:flex;
+    align-items:center;
+    gap:10px;
+}
+
+.icon-btn{
+    width:40px;
+    height:40px;
+
+    display:flex;
+    align-items:center;
+    justify-content:center;
+
+    border:1px solid rgba(255,255,255,.06);
+    border-radius:50%;
+
+    background:rgba(255,255,255,.08);
+
+    backdrop-filter:blur(20px);
+    -webkit-backdrop-filter:blur(20px);
+
+    color:var(--text);
+
+    font-size:19px;
+
+    cursor:pointer;
+
+    transition:.25s;
+}
+
+.icon-btn:active{
+    transform:scale(.92);
+}
+
+/*=========================================================
+   MODE PILL
+   ========================================================= */
+
+.mode-pill {
+
+    width: fit-content;
+    min-width: 0;
+    height: 27px;
+
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+
+    gap: 5px;
+
+    padding: 0 11px;
+
+    border: 1px solid rgba(255,255,255,.16);
+
+    border-radius: 999px;
+
+    color: var(--text);
+
+    font-size: 11.5px;
+    font-weight: 600;
+    line-height: 1;
+
+    cursor: pointer;
+
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+
+    transition:
+        background .35s ease,
+        box-shadow .35s ease,
+        border-color .35s ease,
+        transform .2s ease;
+}
+
+.mode-pill span:first-child {
+    font-size: 10px;
+    line-height: 1;
+}
+
+.mode-pill:active {
+    transform: scale(.94);
+}
+
+
+/* DATA MODE */
+
+body.dataMode .mode-pill {
+
+    background: rgba(0, 122, 255, .16);
+    border-color: rgba(10, 132, 255, .52);
+    color: #3B9BFF;
+
+    box-shadow:
+        inset 0 1px 0 rgba(255,255,255,.14),
+        0 0 14px rgba(0, 122, 255, .26);
+}
+
+
+/* TEXT MODE */
+
+body.textMode .mode-pill {
+
+    background: rgba(37, 211, 102, .16);
+    border-color: rgba(37, 211, 102, .52);
+    color: #25D366;
+
+    box-shadow:
+        inset 0 1px 0 rgba(255,255,255,.14),
+        0 0 14px rgba(37, 211, 102, .26);
+}
+
+
+/* =========================================================
+   SEARCH
+   ========================================================= */
+
+.searchBox {
+
+    width: 100%;
+
+    padding: 10px 14px 4px;
+
+    background: var(--bg);
+}
+
+.searchContainer {
+
+    width: 100%;
+    height: 42px;
+
+    display: flex;
+    align-items: center;
+
+    gap: 9px;
+
+    padding: 0 14px;
+
+    border-radius: 22px;
+
+    background: rgba(255,255,255,.085);
+
+    border: 1px solid rgba(255,255,255,.06);
+
+    backdrop-filter: blur(22px);
+    -webkit-backdrop-filter: blur(22px);
+
+    transition:
+        border-color .25s ease,
+        box-shadow .25s ease;
+}
+
+.searchContainer:focus-within {
+
+    border-color: var(--primary);
+
+    box-shadow:
+        0 0 0 2px var(--primary-glow);
+}
+
+.searchIcon {
+
+    flex-shrink: 0;
+
+    color: var(--sub);
+
+    font-size: 20px;
+}
+
+.searchContainer input {
+
+    width: 100%;
+
+    border: none;
+    outline: none;
+
+    background: transparent;
+
+    color: var(--text);
+
+    font-size: 14px;
+}
+
+.searchContainer input::placeholder {
+    color: var(--sub);
+}
+
+
+/* =========================================================
+   FLOATING FILTER TABS
+   ========================================================= */
+
+.tabs {
+
+    width: 100%;
+
+    display: flex;
+    align-items: center;
+
+    gap: 9px;
+
+    padding: 8px 14px 12px;
+
+    overflow-x: auto;
+
+    scrollbar-width: none;
+
+    background: var(--bg);
+}
+
+.tabs::-webkit-scrollbar {
+    display: none;
+}
+
+.tabs button {
+
+    flex-shrink: 0;
+
+    height: 34px;
+
+    padding: 0 16px;
+
+    border: 1px solid rgba(255,255,255,.06);
+
+    border-radius: 20px;
+
+    outline: none;
+
+    background: rgba(255,255,255,.085);
+
+    color: #D1D5DB;
+
+    font-size: 12.5px;
+    font-weight: 600;
+
+    cursor: pointer;
+
+    backdrop-filter: blur(15px);
+    -webkit-backdrop-filter: blur(15px);
+
+    transition:
+        transform .2s ease,
+        background .25s ease,
+        color .25s ease,
+        border-color .25s ease,
+        box-shadow .25s ease;
+}
+
+.tabs button:active {
+    transform: scale(.92);
+}
+
+.tabs button.active {
+
+    background: var(--primary);
+
+    border-color: var(--primary);
+
+    color: #FFFFFF;
+
+    box-shadow:
+        0 4px 14px var(--primary-glow);
+}
+
+body.dataMode .tabs button.active {
+    background: #007AFF;
+    border-color: #007AFF;
+    color: #FFFFFF;
+    box-shadow: 0 4px 14px rgba(0, 122, 255, .36);
+}
+
+body.textMode .tabs button.active {
+    background: #25D366;
+    border-color: #25D366;
+    color: #FFFFFF;
+    box-shadow: 0 4px 14px rgba(37, 211, 102, .34);
+}
+
+
+/* =========================================================
+   CHAT LIST
+   ========================================================= */
+
+#chatList {
+
+    width: 100%;
+
+    height: auto;
+
+    overflow: visible;
+
+    padding: 4px 14px 115px;
+
+    background: var(--bg);
+}
+
+
+/* =========================================================
+   CHAT CARD
+   ========================================================= */
+
+.chatCard {
+
+    width: 100%;
+
+    min-height: 70px;
+
+    display: flex;
+    align-items: center;
+
+    gap: 13px;
+
+    padding: 11px 14px;
+
+    margin-bottom: 10px;
+
+    border-radius: 22px;
+
+    background: linear-gradient(135deg, rgba(255,255,255,.075) 0%, rgba(255,255,255,.035) 100%);
+
+    border: 1px solid rgba(255,255,255,.08);
+
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+
+    box-shadow:
+        0 6px 20px rgba(0,0,0,.20);
+
+    cursor: pointer;
+
+    transition:
+        transform .18s ease,
+        background .2s ease,
+        border-color .2s ease;
+}
+
+.chatCard:active {
+
+    transform: scale(.98);
+
+    background: rgba(255,255,255,.10);
+
+    border-color: rgba(255,255,255,.14);
+}
+
+
+/* =========================================================
+   AVATAR
+   ========================================================= */
+
+.avatar {
+
+    position: relative;
+
+    width: 50px;
+    height: 50px;
+
+    flex-shrink: 0;
+}
+
+.avatar img {
+
+    width: 50px;
+    height: 50px;
+
+    display: block;
+
+    object-fit: cover;
+
+    border-radius: 50%;
+
+    border: 2px solid #25D366;
+}
+
+.onlineDot {
+
+    position: absolute;
+
+    right: 0;
+    bottom: 0;
+
+    width: 11px;
+    height: 11px;
+
+    border-radius: 50%;
+
+    background: #25D366;
+
+    border: 2px solid var(--bg);
+
+    box-shadow:
+        0 0 8px rgba(37,211,102,.55);
+}
+
+
+/* =========================================================
+   CHAT INFORMATION
+   ========================================================= */
+
+.chatInfo {
+
+    flex: 1;
+
+    min-width: 0;
+}
+
+.chatInfo h3 {
+
+    margin: 0;
+
+    color: var(--text);
+
+    font-size: 15.5px;
+    font-weight: 700;
+
+    white-space: nowrap;
+
+    overflow: hidden;
+
+    text-overflow: ellipsis;
+}
+
+.chatInfo p {
+
+    margin: 3px 0 0;
+
+    color: #9CA3AF;
+
+    font-size: 13px;
+
+    white-space: nowrap;
+
+    overflow: hidden;
+
+    text-overflow: ellipsis;
+}
+
+
+/* =========================================================
+   CHAT META
+   ========================================================= */
+
+.chatMeta {
+
+    display: flex;
+
+    flex-direction: column;
+
+    align-items: flex-end;
+
+    justify-content: center;
+
+    gap: 6px;
+
+    flex-shrink: 0;
+
+    color: #25D366;
+
+    font-size: 11.5px;
+    font-weight: 600;
+}
+
+.badge {
+
+    min-width: 22px;
+    height: 22px;
+
+    padding: 0 6px;
+
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    border-radius: 50%;
+
+    background: #25D366;
+
+    color: #06130A;
+
+    font-size: 11px;
+    font-weight: 700;
+
+    box-shadow:
+        0 0 10px rgba(37,211,102,.35);
+}
+
+
+/* =========================================================
+   EMPTY STATE
+   ========================================================= */
+
+.emptyChats {
+
+    width: 100%;
+    height: 260px;
+
+    display: flex;
+
+    flex-direction: column;
+
+    align-items: center;
+    justify-content: center;
+
+    text-align: center;
+
+    color: var(--sub);
+}
+
+.emptyChats div {
+
+    margin-bottom: 10px;
+
+    font-size: 40px;
+}
+
+.emptyChats p {
+    font-size: 13px;
+}
+
+
+/* =========================================================
+   FLOATING BOTTOM NAV
+   ========================================================= */
+
+.bottomNav {
+
+    position: fixed;
+
+    left: 50%;
+
+    transform: translateX(-50%);
+
+    bottom: 14px;
+
+    width: min(420px, calc(100% - 24px));
+
+    height: 68px;
+
+    display: flex;
+
+    justify-content: space-around;
+
+    align-items: center;
+
+    background: rgba(28,38,46,.76);
+
+    backdrop-filter: blur(26px);
+    -webkit-backdrop-filter: blur(26px);
+
+    border-radius: 26px;
+
+    border: 1px solid rgba(255,255,255,.12);
+
+    box-shadow:
+        0 12px 35px rgba(0,0,0,.38);
+
+    z-index: 1000;
+}
+
+.bottomNav button {
+
+    flex: 1;
+
+    height: 100%;
+
+    background: none;
+
+    border: none;
+
+    display: flex;
+
+    flex-direction: column;
+
+    justify-content: center;
+
+    align-items: center;
+
+    gap: 3px;
+
+    color: var(--sub);
+
+    cursor: pointer;
+
+    transition:
+        color .25s ease,
+        transform .2s ease;
+}
+
+.bottomNav button span {
+    font-size: 10px;
+}
+
+.bottomNav button.active{
+    color:var(--primary);
+    transform:translateY(-4px);
+
+    filter:drop-shadow(0 0 8px var(--primary-glow));
+
+    transition:
+        color .3s ease,
+        filter .3s ease,
+        transform .2s ease;
+}
+/* =========================================================
+   LIGHT MODE
+   ========================================================= */
+
+body.light-mode .app {
+    background: #F5F5F5;
+}
+
+body.light-mode .app-header {
+
+    background: rgba(255,255,255,.88);
+
+    border-bottom: 1px solid #E5E7EB;
+}
+
+body.light-mode .icon-btn,
+body.light-mode .themeBtn {
+
+    background: #EEF1F5;
+
+    color: #111B21;
+}
+
+body.light-mode .homeSidebar,
+body.light-mode .homeScrollArea,
+body.light-mode .searchBox,
+body.light-mode .tabs,
+body.light-mode #chatList {
+
+    background: #F5F7FB;
+}
+
+body.light-mode .searchContainer {
+
+    background: rgba(255,255,255,.82);
+
+    border-color: #E1E5EA;
+}
+
+body.light-mode .searchContainer input {
+    color: #111B21;
+}
+
+body.light-mode .searchContainer input::placeholder {
+    color: #777;
+}
+
+body.light-mode .tabs button {
+
+    background: rgba(255,255,255,.85);
+
+    border-color: #E1E5EA;
+
+    color: #667085;
+}
+
+body.light-mode .tabs button.active {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #fff;
+}
+
+body.light-mode.dataMode .tabs button.active {
+    background: #007AFF;
+    border-color: #007AFF;
+    color: #FFFFFF;
+    box-shadow: 0 4px 14px rgba(0, 122, 255, .32);
+}
+
+body.light-mode.textMode .tabs button.active {
+    background: #25D366;
+    border-color: #25D366;
+    color: #FFFFFF;
+    box-shadow: 0 4px 14px rgba(37, 211, 102, .32);
+}
+
+body.light-mode .chatCard {
+
+    background: rgba(255,255,255,.88);
+
+    border-color: #E5E7EB;
+
+    box-shadow:
+        0 5px 18px rgba(0,0,0,.05);
+}
+
+body.light-mode .chatCard:active {
+
+    background: #F1F3F5;
+
+    border-color: #D9DEE5;
+}
+
+body.light-mode .avatar img {
+    border-color: rgba(0,0,0,.06);
+}
+
+body.light-mode .onlineDot {
+    border-color: #fff;
+}
+
+body.light-mode .bottomNav {
+
+    background: rgba(255,255,255,.88);
+
+    border-color: #E5E7EB;
+
+    box-shadow:
+        0 10px 30px rgba(0,0,0,.10);
+}
+
+body.light-mode .bottomNav button {
+    color: #667085;
+}
+
+body.light-mode .bottomNav button.active {
+    color: var(--primary);
+}
+
+body.light-mode.dataMode .mode-pill {
+    background: rgba(0, 122, 255, .12);
+    border-color: rgba(0, 122, 255, .42);
+    color: #007AFF;
+}
+
+body.light-mode.textMode .mode-pill {
+    background: rgba(37, 211, 102, .14);
+    border-color: rgba(37, 211, 102, .45);
+    color: #16A34A;
+}
+
+body.light-mode .chatMeta {
+    color: #16A34A;
+}
+
+body.dataMode .bottomNav button.active{
+    color:#0A84FF;
+    filter:drop-shadow(0 0 8px rgba(10,132,255,.45));
+}
+
+body.textMode .bottomNav button.active{
+    color:#25D366;
+    filter:drop-shadow(0 0 8px rgba(37,211,102,.45));
+}
+
+/* Give tablet and desktop layouts room to breathe while preserving the
+   compact phone layout above. */
+@media (min-width: 600px) {
+    .app {
+        max-width: none;
+        height: 100vh;
+        height: 100dvh;
+        display: flex;
+        flex-direction: column;
+    }
+
+    .app-header,
+    .searchBox,
+    .tabs {
+        padding-left: max(24px, calc((100% - 880px) / 2));
+        padding-right: max(24px, calc((100% - 880px) / 2));
+    }
+
+    .app-header {
+        min-height: 76px;
+    }
+
+    .header-left h1 {
+        font-size: 34px;
+    }
+
+    .searchBox {
+        padding-top: 12px;
+        padding-bottom: 8px;
+    }
+
+    .searchContainer {
+        max-width: 880px;
+        margin: 0 auto;
+    }
+
+    .tabs {
+        gap: 12px;
+        padding-top: 10px;
+        padding-bottom: 14px;
+    }
+
+    #chatList {
+        height: auto;
+        overflow: visible;
+        padding: 10px max(24px, calc((100% - 880px) / 2)) 120px;
+    }
+
+    .chatCard {
+        max-width: 880px;
+        min-height: 72px;
+        margin: 0 auto 10px;
+        padding: 11px 16px;
+    }
+
+    .avatar,
+    .avatar img {
+        width: 52px;
+        height: 52px;
+    }
+
+    .chatInfo h3 {
+        font-size: 16px;
+    }
+
+    .chatInfo p {
+        font-size: 13px;
+    }
+
+    .bottomNav {
+        width: min(600px, calc(100% - 48px));
+        height: 76px;
+        bottom: max(20px, env(safe-area-inset-bottom));
+    }
+
+    .bottomNav button span {
+        font-size: 12px;
+    }
+}
+
+@media (min-width: 1024px) {
+    .app-header,
+    .searchBox,
+    .tabs {
+        padding-left: max(40px, calc((100% - 1040px) / 2));
+        padding-right: max(40px, calc((100% - 1040px) / 2));
+    }
+
+    .header-left h1 {
+        font-size: 36px;
+    }
+
+    #chatList {
+        padding-left: max(40px, calc((100% - 1040px) / 2));
+        padding-right: max(40px, calc((100% - 1040px) / 2));
+    }
+
+    .chatCard {
+        max-width: 1040px;
+    }
+
+    .bottomNav {
+        width: min(680px, calc(100% - 80px));
+    }
+}
+
+body.landscape-layout .app {
+    width: 100%;
+    max-width: none;
+    height: 100vh;
+    height: 100dvh;
+    display: flex;
+    flex-direction: row;
+}
+
+#conversationPane {
+    display: none;
+}
+
+body.landscape-layout #conversationPane {
+    display: flex;
+}
+
+body.landscape-layout .homeSidebar {
+    position: relative;
+    display: flex;
+    flex: 0 0 30%;
+    flex-direction: column;
+    width: 30%;
+    min-width: 0;
+    height: 100%;
+    overflow: hidden;
+    border-right: 1px solid var(--line);
+}
+
+body.landscape-layout .homeSidebar .app-header,
+body.landscape-layout .homeSidebar .searchBox,
+body.landscape-layout .homeSidebar .tabs {
+    flex-shrink: 0;
+    padding-left: 12px;
+    padding-right: 12px;
+}
+
+body.landscape-layout .homeSidebar .header-left h1 {
+    font-size: clamp(18px, 2.5vw, 28px);
+}
+
+body.landscape-layout .homeSidebar .header-right {
+    gap: 6px;
+}
+
+body.landscape-layout .homeSidebar .icon-btn {
+    width: 36px;
+    height: 36px;
+}
+
+body.landscape-layout .homeSidebar .homeScrollArea {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+}
+
+body.landscape-layout .homeSidebar #chatList {
+    height: auto;
+    overflow: visible;
+    padding: 6px 10px 18px;
+}
+
+body.landscape-layout .homeSidebar .chatCard {
+    max-width: none;
+    min-height: 62px;
+    padding: 9px 10px;
+}
+
+body.landscape-layout .homeSidebar .avatar,
+body.landscape-layout .homeSidebar .avatar img {
+    width: 42px;
+    height: 42px;
+}
+
+body.landscape-layout .homeSidebar .bottomNav {
+    position: static;
+    flex-shrink: 0;
+    width: auto;
+    height: 58px;
+    margin: 8px 10px 10px;
+    transform: none;
+}
+
+body.landscape-layout .homeSidebar .bottomNav button span {
+    font-size: 9px;
+}
+
+body.landscape-layout .conversationPane {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    height: 100%;
+    background: var(--bg);
+}
+
+body.landscape-layout .conversationEmpty {
+    color: var(--sub);
+    font-size: 16px;
+    text-align: center;
+}
+
+body.landscape-layout .conversationFrame {
+    width: 100%;
+    height: 100%;
+    border: 0;
+}
+
+body.landscape-layout .conversationFrame[hidden],
+body.landscape-layout .conversationEmpty[hidden] {
+    display: none;
+}

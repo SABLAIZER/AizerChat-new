@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>AizerChat You</title>
+
+<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/profile.css">
+
+</head>
+
+
+<body>
+
+
+<div class="app">
+
+<div class="profilePage">
+
+<header class="app-header glass">
+
+    <div class="header-left profile-title">
+
+        <button class="iconBtn" type="button" onclick="history.length > 1 ? history.back() : (location.href='home.html')">
+            ←
+        </button>
+
+        <h1>You</h1>
+
+    </div>
+
+    <div class="header-right">
+
+        <button class="icon-btn" id="themeToggleProfileBtn" type="button" title="Toggle Dark/Light">
+            🌙
+        </button>
+
+    </div>
+
+</header>
+
+<div class="profileContent">
+
+
+<div class="profileHeader">
+
+
+<div class="profileImageBox">
+
+<img id="profilePhotoImg" src="images/profile.jpg" alt="Profile">
+
+<button class="editPhoto" id="editPhotoBtn" type="button" title="Change photo">
++
+</button>
+<input type="file" id="profilePhotoInput" accept="image/*" hidden>
+
+</div>
+
+
+
+<h2 id="profileDisplayName">Loading...</h2>
+
+<p id="profileEmailText"></p>
+
+<div class="identityBadges">
+    <button type="button" class="identityPill" id="copyUsernameBtn" title="Tap to copy username">
+        <span id="profileUsernameBadge">@...</span>
+        <small>Copy</small>
+    </button>
+    <button type="button" class="identityPill" id="copySerialBtn" title="Tap to copy serial code">
+        <span id="profileSerialBadge">AIZER-....</span>
+        <small>Copy</small>
+    </button>
+</div>
+
+</div>
+
+
+
+
+
+<div class="profileMenu">
+
+
+
+<div class="settingsCard" id="accountCard">
+
+<div class="settingsIcon">
+👤
+</div>
+
+<div>
+
+<h3>Account</h3>
+
+<p>Edit display name &amp; view ID</p>
+
+</div>
+
+</div>
+
+
+
+
+
+<div class="settingsCard" id="modeQuotaCard">
+
+<div class="settingsIcon" id="modePrimaryIcon">
+🔵
+</div>
+<div class="settingsIcon" id="modeSecondaryIcon">
+🟢
+</div>
+
+<div style="flex:1;">
+
+<h3 id="modeStatusTitle">Data/Text Mode</h3>
+
+<p id="modeQuotaSubtitle">Blue for internet data • Green for SMS (10 free/day, 1₵ = 30 SMS)</p>
+
+</div>
+
+</div>
+
+
+
+
+
+<div class="settingsCard" id="buySmsCard">
+
+<div class="settingsIcon">
+💬
+</div>
+
+<div style="flex:1;">
+
+<h3>SMS Credits</h3>
+
+<p id="smsBalanceLine">10 free SMS remaining today • 0 paid SMS</p>
+
+</div>
+
+<button type="button" class="buySmsBtn" id="buySmsBtn">1₵ = 30 SMS</button>
+
+</div>
+
+
+
+
+
+<div class="settingsCard" id="helpFeedbackCard">
+
+<div class="settingsIcon">
+👋
+</div>
+
+<div>
+
+<h3>Help and feedback</h3>
+
+<p>Message AizerChat Admin directly</p>
+
+</div>
+
+
+</div>
+
+
+
+
+
+<div class="settingsCard" id="privacyCard">
+
+<div class="settingsIcon">
+🔒
+</div>
+
+<div>
+
+<h3>Privacy</h3>
+
+<p>Unique @username &amp; Serial Code verification active</p>
+
+</div>
+
+
+</div>
+
+
+
+</div>
+
+<div class="settingsCard logoutCard" id="logoutBtn">
+
+    <div class="settingsIcon">
+        🚪
+    </div>
+
+    <div>
+        <h3>Log out</h3>
+        <p>Sign out of your AizerChat account</p>
+    </div>
+
+</div>
+
+</div>
+
+</div>
+
+</div>
+
+<!-- EDIT NAME MODAL -->
+<div class="profileModalBackdrop" id="editNameModal" style="display:none;">
+    <div class="profileModalCard">
+        <h3>Edit Display Name</h3>
+        <input type="text" id="editNameInput" maxlength="40" placeholder="Your name">
+        <div class="profileModalActions">
+            <button type="button" class="profileSecondaryBtn" id="cancelEditNameBtn">Cancel</button>
+            <button type="button" class="profilePrimaryBtn" id="saveEditNameBtn">Save</button>
+        </div>
+    </div>
+</div>
+
+<!-- LOGOUT CONFIRM MODAL -->
+<div class="profileModalBackdrop" id="logoutModal" style="display:none;">
+    <div class="profileModalCard">
+        <h3>Log out of AizerChat?</h3>
+        <p style="font-size:13px; color:var(--sub);">You can sign back in anytime with your Google account.</p>
+        <div class="profileModalActions">
+            <button type="button" class="profileSecondaryBtn" id="cancelLogoutBtn">Cancel</button>
+            <button type="button" class="profileDangerBtn" id="confirmLogoutBtn">Log out</button>
+        </div>
+    </div>
+</div>
+
+<script src="js/app.js"></script>
+<script type="module" src="js/profile.js"></script>
+<script src="js/theme.js"></script>
+
+</body>
+
+</html>

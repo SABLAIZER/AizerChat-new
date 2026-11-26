@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+
+<meta charset="UTF-8">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+<title>DayView</title>
+
+<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/dayview.css">
+
+</head>
+
+<body>
+
+<div class="app">
+
+<div class="dayView">
+
+<div class="progressBar">
+
+<div id="progress"></div>
+
+</div>
+
+<header class="dayHeader">
+
+<button id="closeDay" type="button" title="Close">✕</button>
+
+<div class="dayUser">
+
+<img id="dayAvatar" src="images/profile.jpg" alt="">
+
+<div>
+
+<h3 id="dayName">DayView</h3>
+
+<small id="dayTime">24h real-time stories</small>
+
+</div>
+
+</div>
+
+<div class="dayHeaderActions">
+    <button id="deleteDayBtn" type="button" class="dayActionBtn" style="display:none;" title="Delete status">🗑</button>
+    <button id="openPostDayBtn" type="button" class="dayActionBtn" title="Post 24h status">+</button>
+</div>
+
+</header>
+
+<div class="dayContent" id="dayContentArea">
+
+<img id="dayImage" style="display:none;" alt="">
+
+<p id="dayText"></p>
+
+<div id="dayEmptyState" class="dayEmptyState" style="display:none;">
+    <div class="dayEmptyIcon">✨</div>
+    <h3>No Active DayView</h3>
+    <p>Statuses disappear automatically after 24 hours. Share a photo or text update!</p>
+    <button id="emptyPostDayBtn" type="button" class="dayPrimaryBtn">+ Post Status</button>
+</div>
+
+</div>
+
+<div class="dayBottom" id="dayReplyBar" style="display:none;">
+
+<input
+id="dayReplyInput"
+type="text"
+placeholder="Reply...">
+
+<button id="dayReplySendBtn" type="button">
+
+➤
+
+</button>
+
+</div>
+
+</div>
+
+</div>
+
+<!-- POST STATUS MODAL -->
+<div class="dayModalBackdrop" id="postDayModal" style="display:none;">
+    <div class="dayModalCard">
+        <div class="dayModalTop">
+            <h3>Post to DayView (24h)</h3>
+            <button type="button" class="dayModalClose" id="closePostDayModal">✕</button>
+        </div>
+        <textarea id="statusTextInput" rows="3" maxlength="280" placeholder="Share what's happening..."></textarea>
+        <div class="dayImagePreviewWrap" id="statusImagePreviewWrap" style="display:none;">
+            <img id="statusImagePreview" alt="Preview">
+            <button type="button" id="removeStatusImageBtn">✕</button>
+        </div>
+        <div class="dayModalActions">
+            <label class="daySecondaryBtn" for="statusImageInput">📷 Add Photo</label>
+            <input type="file" id="statusImageInput" accept="image/*" hidden>
+            <button type="button" id="submitStatusBtn" class="dayPrimaryBtn">Post 24h Story</button>
+        </div>
+    </div>
+</div>
+
+<!-- ================= BOTTOM NAV ================= -->
+
+<nav class="bottomNav">
+
+<button onclick="location.href='home.html'">
+<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
+<path d="M4 4h16v12H7l-3 3V4z"/>
+</svg>
+<span>Chats</span>
+</button>
+
+<button class="active">
+<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
+<path d="M12 2a10 10 0 100 20 10 10 0 000-20z"/>
+</svg>
+<span>dayview</span>
+</button>
+
+<button onclick="location.href='snap.html'">
+<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
+<path d="M12 5l2 3 3 1-2 2 .5 4L12 13l-3.5 2 .5-4-2-2 3-1z"/>
+</svg>
+<span>Snap</span>
+</button>
+
+<button onclick="location.href='calls.html'">
+<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
+<path d="M6.6 10.8a15 15 0 006.6 6.6l2.2-2.2c.3-.3.7-.4 1-.3 1 .3 2 .5 3.1.5.6 0 1 .4 1 1V20c0 .6-.4 1-1 1C10.8 21 3 13.2 3 3c0-.6.4-1 1-1h3.6c.6 0 1 .4 1 1 0 1.1.2 2.1.5 3.1.1.3 0 .7-.3 1z"/>
+</svg>
+<span>Calls</span>
+</button>
+
+<button onclick="location.href='profile.html'">
+<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
+<path d="M12 12a5 5 0 100-10 5 5 0 000 10zm0 2c-4 0-7 2-7 5v1h14v-1c0-3-3-5-7-5z"/>
+</svg>
+<span>You</span>
+</button>
+
+</nav>
+
+<script type="module" src="js/dayview.js"></script>
+<script src="js/app.js"></script>
+<script src="js/theme.js"></script>
+</body>
+
+</html>
