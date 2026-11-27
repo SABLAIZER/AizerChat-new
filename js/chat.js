@@ -88,6 +88,8 @@ const attachmentPreview = document.getElementById("attachmentPreview");
 const attachmentPreviewContent = document.getElementById("attachmentPreviewContent");
 const attachmentFileName = document.getElementById("attachmentFileName");
 const attachmentFileSize = document.getElementById("attachmentFileSize");
+const attachmentCaption = document.getElementById("attachmentCaption");
+const viewOnceOptionRow = document.getElementById("viewOnceOptionRow");
 const viewOnceCheck = document.getElementById("viewOnceCheck");
 const sendAttachment = document.getElementById("sendAttachment");
 const cancelAttachment = document.getElementById("cancelAttachment");
@@ -165,8 +167,12 @@ function getMessagePreview(msg) {
         const dur = msg.duration || "";
         return dur ? `🎤 Voice note (${dur})` : "🎤 Voice note";
     }
-    if (msg.type === "image") return "📷 Photo";
-    if (msg.type === "video") return "🎥 Video";
+    if (msg.type === "image") return msg.text ? `📷 ${msg.text}` : "📷 Photo";
+    if (msg.type === "video") return msg.text ? `🎥 ${msg.text}` : "🎥 Video";
+    if (msg.type === "mediaGroup") {
+        const count = Array.isArray(msg.mediaItems) ? msg.mediaItems.length : 2;
+        return msg.text ? `🖼️ ${count} media: ${msg.text}` : `🖼️ ${count} photos/videos`;
+    }
     if (msg.type === "viewOnce") return "👁️ View Once";
     if (msg.type === "file") {
         const fName = String(msg.fileName || "").toLowerCase();
@@ -232,9 +238,27 @@ function createMessageMeta(msg, inline = false) {
 
 function createReplyInside(msg) {
     if (!msg.replyTo) return "";
+
+    if (msg.replyMediaType === "image" || msg.replyMediaType === "video") {
+        const mediaLabel = msg.replyMediaType === "video" ? "🎥 Video" : "🖼️ Photo";
+        const senderLabel = msg.replySenderName || "Contact";
+        const thumbHtml = msg.replyThumb
+            ? `<img src="${escapeHTML(msg.replyThumb)}" class="replyInsideThumb" alt="Replied media" draggable="false">`
+            : "";
+        return `
+            <div class="replyInside replyInsideMedia" data-reply-id="${escapeHTML(msg.replyTo)}">
+                <div class="replyInsideMeta">
+                    <strong class="replyInsideName">${escapeHTML(senderLabel)}</strong>
+                    <span class="replyInsideMediaLabel">${mediaLabel}</span>
+                </div>
+                ${thumbHtml}
+            </div>
+        `;
+    }
+
     return `
         <div class="replyInside" data-reply-id="${escapeHTML(msg.replyTo)}">
-            <strong>↩ Reply</strong>
+            <strong class="replyInsideName">${escapeHTML(msg.replySenderName || "↩ Reply")}</strong>
             <span>${escapeHTML(msg.replyText || "")}</span>
         </div>
     `;
@@ -515,12 +539,19 @@ function loadMessages(options = {}) {
 
         if (msg.type === "viewOnce") {
             if (msg.opened) {
+                wrapper.classList.add("viewOnceOpenedBubble");
                 wrapper.innerHTML = `
-                    ${forwarded}
-                    ${replyInside}
-                    <div class="viewOnceOpened">👁️ View Once<br><small>Opened</small></div>
-                    ${createReactionDisplay(msg)}
-                    ${createMessageMeta(msg)}
+                    <div class="viewOnceOpenedPill">
+                        <span class="viewOnceOpenedIcon" aria-hidden="true">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+                                <path d="M3 3v5h5"/>
+                                <path d="M12 7v5l3 2"/>
+                            </svg>
+                        </span>
+                        <span class="viewOnceOpenedText">Opened</span>
+                        ${createMessageMeta(msg, true)}
+                    </div>
                 `;
             } else {
                 wrapper.innerHTML = `
@@ -542,13 +573,92 @@ function loadMessages(options = {}) {
             return;
         }
 
+        if (msg.type === "mediaGroup" && Array.isArray(msg.mediaItems) && msg.mediaItems.length > 0) {
+            const total = msg.mediaItems.length;
+            const visibleItems = msg.mediaItems.slice(0, 4);
+            const overflowCount = Math.max(0, total - 4);
+            const gridHtml = visibleItems
+                .map((item, cellIdx) => {
+                    const isOverflow = cellIdx === 3 && overflowCount > 0;
+                    const isVideo = item.kind === "video";
+                    const thumbSrc = item.thumb || item.url || "";
+                    const mediaTag = isVideo && !item.thumb && item.url
+                        ? `<video src="${escapeHTML(item.url)}" muted playsinline preload="metadata"></video>`
+                        : `<img src="${escapeHTML(thumbSrc)}" alt="Shared media ${cellIdx + 1}" draggable="false">`;
+                    const videoOverlay = isVideo && !isOverflow
+                        ? `<span class="mediaVideoPlayBtn" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span><span class="mediaVideoDuration">${escapeHTML(item.duration || "0:00")}</span>`
+                        : "";
+                    const overflowOverlay = isOverflow
+                        ? `<div class="mediaOverflowOverlay">+${overflowCount}</div>`
+                        : "";
+                    return `<div class="mediaGridCell${isOverflow ? " is-overflow" : ""}" data-cell-index="${cellIdx}">${mediaTag}${videoOverlay}${overflowOverlay}</div>`;
+                })
+                .join("");
+
+            const captionHtml = msg.text
+                ? `<div class="mediaCaptionText">${escapeHTML(msg.text)}</div>`
+                : "";
+
+            wrapper.innerHTML = `
+                ${forwarded}
+                ${replyInside}
+                <div class="mediaGrid count-${Math.min(total, 4)}">${gridHtml}</div>
+                ${captionHtml}
+                ${createReactionDisplay(msg)}
+                ${createMessageMeta(msg)}
+            `;
+            wrapper.querySelectorAll(".mediaGridCell").forEach((cell) => {
+                cell.addEventListener("click", (e) => {
+                    e.stopPropagation();
+                    openMediaGroupViewer(index, Number(cell.dataset.cellIndex || 0));
+                });
+            });
+            messagesEl.appendChild(wrapper);
+            return;
+        }
+
+        if (msg.type === "video") {
+            const poster = msg.thumb || "";
+            const videoContent = poster
+                ? `<img src="${escapeHTML(poster)}" alt="Shared video" draggable="false">`
+                : `<video src="${escapeHTML(msg.video || "")}" muted playsinline preload="metadata"></video>`;
+            const captionHtml = msg.text
+                ? `<div class="mediaCaptionText">${escapeHTML(msg.text)}</div>`
+                : "";
+            wrapper.innerHTML = `
+                ${forwarded}
+                ${replyInside}
+                <div class="mediaSingleVideo">
+                    ${videoContent}
+                    <span class="mediaVideoPlayBtn" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span>
+                    <span class="mediaVideoDuration">${escapeHTML(msg.duration || "0:00")}</span>
+                </div>
+                ${captionHtml}
+                ${createReactionDisplay(msg)}
+                ${createMessageMeta(msg)}
+            `;
+            const vBox = wrapper.querySelector(".mediaSingleVideo");
+            if (vBox) {
+                vBox.addEventListener("click", (e) => {
+                    e.stopPropagation();
+                    openMediaGroupViewer(index, 0);
+                });
+            }
+            messagesEl.appendChild(wrapper);
+            return;
+        }
+
         if (msg.type === "image") {
+            const captionHtml = msg.text
+                ? `<div class="mediaCaptionText">${escapeHTML(msg.text)}</div>`
+                : "";
             wrapper.innerHTML = `
                 ${forwarded}
                 ${replyInside}
                 <div class="chatImageBox">
                     <img src="${escapeHTML(msg.image || "")}" class="chatImage" alt="Shared image" draggable="false">
                 </div>
+                ${captionHtml}
                 ${createReactionDisplay(msg)}
                 ${createMessageMeta(msg)}
             `;
@@ -779,6 +889,9 @@ async function sendMessage() {
     if (replyingTo) {
         payload.replyTo = replyingTo.id;
         payload.replyText = replyingTo.preview;
+        if (replyingTo.senderName) payload.replySenderName = replyingTo.senderName;
+        if (replyingTo.mediaType) payload.replyMediaType = replyingTo.mediaType;
+        if (replyingTo.thumb) payload.replyThumb = replyingTo.thumb;
     }
 
     messageInput.value = "";
@@ -995,15 +1108,67 @@ function closeReactionPicker() {
 // =========================================================
 // REPLY
 // =========================================================
-function startReply(index) {
+function createTinyThumbFromDataUrl(dataUrl, maxDim = 96) {
+    return new Promise((resolve) => {
+        if (!dataUrl) {
+            resolve("");
+            return;
+        }
+        const img = new Image();
+        img.onload = () => {
+            const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+            const w = Math.max(1, Math.round(img.width * scale));
+            const h = Math.max(1, Math.round(img.height * scale));
+            const canvas = document.createElement("canvas");
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext("2d");
+            if (!ctx) {
+                resolve("");
+                return;
+            }
+            ctx.drawImage(img, 0, 0, w, h);
+            resolve(canvas.toDataURL("image/jpeg", 0.65));
+        };
+        img.onerror = () => resolve("");
+        img.src = dataUrl;
+    });
+}
+
+async function startReply(index) {
     const msg = chatHistory[index];
     if (!msg) return;
-    replyingTo = { id: msg.id, preview: getMessagePreview(msg) };
+
+    const senderName = isSentByMe(msg) ? "You" : (partnerInfo.name || "Contact");
+    let mediaType = "";
+    let rawThumb = "";
+
+    if (msg.type === "image" && msg.image) {
+        mediaType = "image";
+        rawThumb = msg.image;
+    } else if (msg.type === "video") {
+        mediaType = "video";
+        rawThumb = msg.thumb || "";
+    } else if (msg.type === "mediaGroup" && Array.isArray(msg.mediaItems) && msg.mediaItems.length > 0) {
+        const first = msg.mediaItems[0];
+        mediaType = first.kind === "video" ? "video" : "image";
+        rawThumb = first.thumb || first.url || "";
+    }
+
+    const tinyThumb = rawThumb ? await createTinyThumbFromDataUrl(rawThumb, 96) : "";
+
+    replyingTo = {
+        id: msg.id,
+        preview: getMessagePreview(msg),
+        senderName,
+        mediaType: mediaType || undefined,
+        thumb: tinyThumb || undefined
+    };
 
     const preview = document.getElementById("replyPreview");
     const title = document.getElementById("replyPreviewTitle");
     const text = document.getElementById("replyPreviewText");
-    if (title) title.textContent = "Replying to message";
+    if (title) title.textContent = `Replying to ${senderName}`;
     if (text) text.textContent = replyingTo.preview;
     if (preview) preview.classList.add("show");
     messageInput?.focus();
@@ -1287,13 +1452,17 @@ async function getForwardableFriends() {
 }
 
 function buildForwardedPayload(msg) {
+    const allowed = ["image", "video", "mediaGroup", "file", "audio", "viewOnce"];
     const copy = {
-        type: msg.type === "image" || msg.type === "file" || msg.type === "audio" || msg.type === "viewOnce" ? msg.type : "text",
+        type: allowed.includes(msg.type) ? msg.type : "text",
         mode: isTextMode() ? "text" : "data",
         forwarded: true
     };
     if (msg.text) copy.text = msg.text;
     if (msg.image) copy.image = msg.image;
+    if (msg.video) copy.video = msg.video;
+    if (msg.thumb) copy.thumb = msg.thumb;
+    if (Array.isArray(msg.mediaItems)) copy.mediaItems = msg.mediaItems;
     if (msg.fileName) copy.fileName = msg.fileName;
     if (msg.fileSize) copy.fileSize = msg.fileSize;
     if (msg.fileData) copy.fileData = msg.fileData;
@@ -1437,14 +1606,25 @@ if (wallpaperBtn) {
 
 if (galleryInput) {
     galleryInput.addEventListener("change", function () {
-        const file = this.files && this.files[0];
-        if (!file) return;
-        if (!file.type.startsWith("image/")) {
-            showToast("Please select an image.");
+        const files = Array.from(this.files || []).filter(
+            (f) => f.type.startsWith("image/") || f.type.startsWith("video/")
+        );
+        if (files.length === 0) {
+            if (this.files && this.files.length > 0) {
+                showToast("Please select photos or videos.");
+            }
             this.value = "";
             return;
         }
-        prepareImageAttachment(file);
+        if (files.length === 1) {
+            if (files[0].type.startsWith("video/")) {
+                prepareVideoAttachment(files[0]);
+            } else {
+                prepareImageAttachment(files[0]);
+            }
+            return;
+        }
+        prepareMediaGroupAttachment(files);
     });
 }
 
@@ -1507,6 +1687,67 @@ document.addEventListener("paste", (e) => {
     handlePastedImageEvent(e);
 });
 
+function formatVideoDurationSec(seconds) {
+    if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
+    const whole = Math.max(0, Math.round(seconds));
+    const mins = Math.floor(whole / 60);
+    const secs = whole % 60;
+    return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
+function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error("Could not read file"));
+        reader.readAsDataURL(file);
+    });
+}
+
+function extractVideoMetaAndThumb(file) {
+    return new Promise((resolve) => {
+        const objectUrl = URL.createObjectURL(file);
+        const video = document.createElement("video");
+        video.preload = "metadata";
+        video.muted = true;
+        video.playsInline = true;
+
+        const finish = (durationStr, thumbUrl) => {
+            URL.revokeObjectURL(objectUrl);
+            resolve({ duration: durationStr, thumb: thumbUrl });
+        };
+
+        video.onloadedmetadata = () => {
+            const durationStr = formatVideoDurationSec(video.duration);
+            const seekTo = Math.min(0.4, Math.max(0, (video.duration || 0) / 3));
+            video.currentTime = seekTo;
+            video.onseeked = () => {
+                try {
+                    const maxDim = 480;
+                    const scale = Math.min(1, maxDim / Math.max(video.videoWidth || 1, video.videoHeight || 1));
+                    const w = Math.max(1, Math.round((video.videoWidth || 320) * scale));
+                    const h = Math.max(1, Math.round((video.videoHeight || 240) * scale));
+                    const canvas = document.createElement("canvas");
+                    canvas.width = w;
+                    canvas.height = h;
+                    const ctx = canvas.getContext("2d");
+                    if (ctx) {
+                        ctx.drawImage(video, 0, 0, w, h);
+                        finish(durationStr, canvas.toDataURL("image/jpeg", 0.7));
+                        return;
+                    }
+                } catch {
+                    // Fallback below
+                }
+                finish(durationStr, "");
+            };
+        };
+
+        video.onerror = () => finish("0:00", "");
+        video.src = objectUrl;
+    });
+}
+
 async function prepareImageAttachment(file) {
     try {
         const compressed = await compressImageFile(file, 900, 0.72);
@@ -1519,6 +1760,102 @@ async function prepareImageAttachment(file) {
         showAttachmentPreview();
     } catch {
         showToast("Could not prepare this image.");
+    }
+}
+
+async function prepareVideoAttachment(file) {
+    if (file.size > 680 * 1024) {
+        showToast("Video must be under 680 KB for instant sync.");
+        if (galleryInput) galleryInput.value = "";
+        return;
+    }
+    try {
+        const [meta, videoUrl] = await Promise.all([
+            extractVideoMetaAndThumb(file),
+            readFileAsDataUrl(file)
+        ]);
+        pendingAttachment = {
+            type: "video",
+            video: videoUrl,
+            thumb: meta.thumb,
+            duration: meta.duration,
+            fileName: file.name,
+            fileSize: formatFileSize(file.size)
+        };
+        showAttachmentPreview();
+    } catch {
+        showToast("Could not prepare this video.");
+    }
+}
+
+async function prepareMediaGroupAttachment(files) {
+    try {
+        const limited = files.slice(0, 12);
+        const mediaItems = [];
+        let totalSize = 0;
+
+        for (const file of limited) {
+            totalSize += file.size;
+            if (file.type.startsWith("video/")) {
+                if (file.size > 600 * 1024) {
+                    showToast(`Skipped ${file.name} (videos in a batch must be under 600 KB).`);
+                    continue;
+                }
+                const [meta, videoUrl] = await Promise.all([
+                    extractVideoMetaAndThumb(file),
+                    readFileAsDataUrl(file)
+                ]);
+                mediaItems.push({
+                    kind: "video",
+                    url: videoUrl,
+                    thumb: meta.thumb,
+                    duration: meta.duration,
+                    fileName: file.name
+                });
+            } else {
+                const maxDim = limited.length > 4 ? 520 : 680;
+                const q = limited.length > 4 ? 0.58 : 0.66;
+                const compressed = await compressImageFile(file, maxDim, q);
+                mediaItems.push({
+                    kind: "image",
+                    url: compressed,
+                    fileName: file.name
+                });
+            }
+        }
+
+        if (mediaItems.length === 0) {
+            if (galleryInput) galleryInput.value = "";
+            return;
+        }
+        if (mediaItems.length === 1) {
+            const single = mediaItems[0];
+            pendingAttachment = single.kind === "video"
+                ? {
+                    type: "video",
+                    video: single.url,
+                    thumb: single.thumb,
+                    duration: single.duration,
+                    fileName: single.fileName,
+                    fileSize: formatFileSize(totalSize)
+                }
+                : {
+                    type: "image",
+                    image: single.url,
+                    fileName: single.fileName,
+                    fileSize: formatFileSize(totalSize)
+                };
+        } else {
+            pendingAttachment = {
+                type: "mediaGroup",
+                mediaItems,
+                fileName: `${mediaItems.length} photos/videos`,
+                fileSize: formatFileSize(totalSize)
+            };
+        }
+        showAttachmentPreview();
+    } catch {
+        showToast("Could not prepare selected media.");
     }
 }
 
@@ -1540,18 +1877,44 @@ function prepareFileAttachment(file) {
 function showAttachmentPreview() {
     if (!attachmentPreview || !pendingAttachment) return;
     if (attachmentPreviewContent) {
-        attachmentPreviewContent.innerHTML = pendingAttachment.type === "image"
-            ? `<img src="${escapeHTML(pendingAttachment.image)}" alt="Selected image" class="attachmentPreviewImage">`
-            : `<div class="attachmentFileIcon">📄</div>`;
+        if (pendingAttachment.type === "image") {
+            attachmentPreviewContent.innerHTML = `<img src="${escapeHTML(pendingAttachment.image)}" alt="Selected image" class="attachmentPreviewImage">`;
+        } else if (pendingAttachment.type === "video") {
+            attachmentPreviewContent.innerHTML = `<video src="${escapeHTML(pendingAttachment.video)}" poster="${escapeHTML(pendingAttachment.thumb || "")}" controls playsinline class="attachmentPreviewImage"></video>`;
+        } else if (pendingAttachment.type === "mediaGroup") {
+            const items = pendingAttachment.mediaItems.slice(0, 4);
+            const overflow = Math.max(0, pendingAttachment.mediaItems.length - 4);
+            attachmentPreviewContent.innerHTML = `<div class="attachmentPreviewGrid">${items.map((item, i) => {
+                const src = item.thumb || item.url;
+                const badge = item.kind === "video"
+                    ? `<span class="mediaVideoDuration">${escapeHTML(item.duration || "0:00")}</span>`
+                    : "";
+                const over = i === 3 && overflow > 0
+                    ? `<div class="mediaOverflowOverlay">+${overflow}</div>`
+                    : "";
+                return `<div class="attachmentPreviewCell"><img src="${escapeHTML(src)}" alt="Preview">${badge}${over}</div>`;
+            }).join("")}</div>`;
+        } else {
+            attachmentPreviewContent.innerHTML = `<div class="attachmentFileIcon">📄</div>`;
+        }
     }
     if (attachmentFileName) attachmentFileName.textContent = pendingAttachment.fileName || "";
     if (attachmentFileSize) attachmentFileSize.textContent = pendingAttachment.fileSize || "";
+    if (attachmentCaption) {
+        attachmentCaption.value = "";
+        attachmentCaption.style.display = pendingAttachment.type === "file" ? "none" : "block";
+    }
     if (viewOnceCheck) viewOnceCheck.checked = false;
+    if (viewOnceOptionRow) {
+        viewOnceOptionRow.style.display =
+            pendingAttachment.type === "image" || pendingAttachment.type === "file" ? "flex" : "none";
+    }
     attachmentPreview.classList.add("show");
 }
 
 function closeAttachmentPreviewBox() {
     attachmentPreview?.classList.remove("show");
+    if (attachmentCaption) attachmentCaption.value = "";
     pendingAttachment = null;
 }
 
@@ -1568,7 +1931,10 @@ if (sendAttachment) {
             return;
         }
 
-        const isViewOnce = viewOnceCheck && viewOnceCheck.checked;
+        const allowViewOnce = pendingAttachment.type === "image" || pendingAttachment.type === "file";
+        const isViewOnce = allowViewOnce && viewOnceCheck && viewOnceCheck.checked;
+        const caption = attachmentCaption ? attachmentCaption.value.trim() : "";
+
         const payload = {
             type: isViewOnce ? "viewOnce" : pendingAttachment.type,
             mode: "data",
@@ -1576,8 +1942,16 @@ if (sendAttachment) {
             fileSize: pendingAttachment.fileSize || ""
         };
 
+        if (caption) payload.text = caption;
+
         if (pendingAttachment.type === "image") {
             payload.image = pendingAttachment.image;
+        } else if (pendingAttachment.type === "video") {
+            payload.video = pendingAttachment.video;
+            if (pendingAttachment.thumb) payload.thumb = pendingAttachment.thumb;
+            if (pendingAttachment.duration) payload.duration = pendingAttachment.duration;
+        } else if (pendingAttachment.type === "mediaGroup") {
+            payload.mediaItems = pendingAttachment.mediaItems;
         } else {
             payload.fileData = pendingAttachment.fileData;
         }
@@ -1586,6 +1960,9 @@ if (sendAttachment) {
         if (replyingTo) {
             payload.replyTo = replyingTo.id;
             payload.replyText = replyingTo.preview;
+            if (replyingTo.senderName) payload.replySenderName = replyingTo.senderName;
+            if (replyingTo.mediaType) payload.replyMediaType = replyingTo.mediaType;
+            if (replyingTo.thumb) payload.replyThumb = replyingTo.thumb;
         }
 
         const btn = sendAttachment;
@@ -1593,9 +1970,9 @@ if (sendAttachment) {
         btn.textContent = "Sending...";
 
         try {
-            const payloadDataStr = payload.image || payload.fileData || "";
-            if (payloadDataStr.length > 940000) {
-                showToast("File is too large for chat sync. Try a smaller photo or file.");
+            const payloadApproxSize = JSON.stringify(payload).length;
+            if (payloadApproxSize > 940000) {
+                showToast("Media is too large for chat sync. Try fewer items or smaller files.");
                 return;
             }
             await persistMessageToChat(chatId, payload, partnerInfo.uid);
@@ -1610,7 +1987,7 @@ if (sendAttachment) {
             } catch {
                 // Structured error already logged
             }
-            showToast("Failed to send attachment (try a smaller file).");
+            showToast("Failed to send attachment (try smaller files).");
         } finally {
             btn.disabled = false;
             btn.textContent = "➤ Send";
@@ -1619,50 +1996,161 @@ if (sendAttachment) {
 }
 
 // =========================================================
-// IMAGE & VIEW ONCE VIEWERS
+// IMAGE, MEDIA GROUP & VIEW ONCE VIEWERS
 // =========================================================
+function ensureViewerStyles() {
+    if (document.getElementById("imgViewerStyle")) return;
+    const st = document.createElement("style");
+    st.id = "imgViewerStyle";
+    st.textContent = `
+        .imageViewer{position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.96);display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:0;transition:.22s}
+        .imageViewer.show{opacity:1}
+        .imageViewerTop{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px;z-index:5}
+        .imageViewerCounter{color:rgba(255,255,255,.85);font-size:13px;font-weight:600;padding-left:6px}
+        .imageViewerTopActions{display:flex;gap:10px}
+        .imageViewerClose,.imageViewerDownload{width:40px;height:40px;border-radius:50%;border:none;background:rgba(255,255,255,.15);color:#fff;font-size:18px;cursor:pointer;display:flex;align-items:center;justify-content:center;text-decoration:none}
+        .imageViewerBox{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center;padding:60px 10px 90px}
+        .imageViewerImage{max-width:100%;max-height:100%;object-fit:contain;border-radius:10px}
+        .imageViewerNavBtn{position:absolute;top:50%;transform:translateY(-50%);width:42px;height:42px;border-radius:50%;border:none;background:rgba(255,255,255,.18);color:#fff;font-size:20px;cursor:pointer;display:flex;align-items:center;justify-content:center;z-index:6}
+        .imageViewerNavBtn.prev{left:12px}
+        .imageViewerNavBtn.next{right:12px}
+        .imageViewerBottom{position:absolute;bottom:0;left:0;right:0;display:flex;justify-content:center;gap:22px;padding:18px;background:linear-gradient(to top,rgba(0,0,0,.7),transparent);z-index:5}
+        .ivBtn{display:flex;flex-direction:column;align-items:center;gap:4px;background:none;border:none;color:#fff;font-size:12px;cursor:pointer}
+        .ivBtn span:first-child{width:52px;height:52px;border-radius:50%;background:rgba(255,255,255,.15);display:flex;align-items:center;justify-content:center;font-size:22px}
+    `;
+    document.head.appendChild(st);
+}
+
+function openMediaGroupViewer(index, startIndex = 0) {
+    const msg = chatHistory[index];
+    if (!msg) return;
+
+    const items = msg.type === "mediaGroup" && Array.isArray(msg.mediaItems)
+        ? msg.mediaItems
+        : msg.type === "video"
+            ? [{ kind: "video", url: msg.video || "", thumb: msg.thumb || "", duration: msg.duration || "0:00", fileName: msg.fileName || "video.mp4" }]
+            : msg.image
+                ? [{ kind: "image", url: msg.image, fileName: msg.fileName || "aizerchat-image.jpg" }]
+                : [];
+
+    if (items.length === 0) return;
+
+    const old = document.getElementById("imageViewer");
+    if (old) old.remove();
+    ensureViewerStyles();
+
+    let currentIdx = Math.max(0, Math.min(startIndex, items.length - 1));
+    const viewer = document.createElement("div");
+    viewer.id = "imageViewer";
+    viewer.className = "imageViewer";
+
+    const renderCurrent = () => {
+        const item = items[currentIdx];
+        const mediaMarkup = item.kind === "video"
+            ? `<video src="${escapeHTML(item.url)}" poster="${escapeHTML(item.thumb || "")}" controls autoplay playsinline class="imageViewerImage"></video>`
+            : `<img src="${escapeHTML(item.url)}" class="imageViewerImage" alt="Shared media">`;
+        const navMarkup = items.length > 1
+            ? `<button class="imageViewerNavBtn prev" type="button" aria-label="Previous">‹</button><button class="imageViewerNavBtn next" type="button" aria-label="Next">›</button>`
+            : "";
+
+        viewer.innerHTML = `
+            <div class="imageViewerTop">
+                <span class="imageViewerCounter">${items.length > 1 ? `${currentIdx + 1} / ${items.length}` : ""}</span>
+                <div class="imageViewerTopActions">
+                    <a class="imageViewerDownload" href="${escapeHTML(item.url)}" download="${escapeHTML(item.fileName || "aizerchat-media")}" aria-label="Download" title="Download">⬇</a>
+                    <button class="imageViewerClose" type="button" aria-label="Close">✕</button>
+                </div>
+            </div>
+            <div class="imageViewerBox">
+                ${navMarkup}
+                ${mediaMarkup}
+            </div>
+            <div class="imageViewerBottom">
+                <button class="ivBtn" data-act="react" type="button"><span>😊</span><b>React</b></button>
+                <button class="ivBtn" data-act="reply" type="button"><span>↩️</span><b>Reply</b></button>
+                <button class="ivBtn" data-act="forward" type="button"><span>↗️</span><b>Forward</b></button>
+            </div>
+        `;
+
+        viewer.querySelector(".imageViewerClose").onclick = close;
+        const prevBtn = viewer.querySelector(".imageViewerNavBtn.prev");
+        const nextBtn = viewer.querySelector(".imageViewerNavBtn.next");
+        if (prevBtn) {
+            prevBtn.onclick = (e) => {
+                e.stopPropagation();
+                currentIdx = (currentIdx - 1 + items.length) % items.length;
+                renderCurrent();
+            };
+        }
+        if (nextBtn) {
+            nextBtn.onclick = (e) => {
+                e.stopPropagation();
+                currentIdx = (currentIdx + 1) % items.length;
+                renderCurrent();
+            };
+        }
+        viewer.querySelectorAll("[data-act]").forEach((btn) => {
+            btn.addEventListener("click", (e) => {
+                e.stopPropagation();
+                const act = btn.getAttribute("data-act");
+                close();
+                if (act === "react") openReactionPicker(index);
+                if (act === "reply") startReply(index);
+                if (act === "forward") openForward(index);
+            });
+        });
+    };
+
+    const onKey = (e) => {
+        if (e.key === "Escape") close();
+        if (e.key === "ArrowLeft" && items.length > 1) {
+            currentIdx = (currentIdx - 1 + items.length) % items.length;
+            renderCurrent();
+        }
+        if (e.key === "ArrowRight" && items.length > 1) {
+            currentIdx = (currentIdx + 1) % items.length;
+            renderCurrent();
+        }
+    };
+    const close = () => {
+        document.removeEventListener("keydown", onKey);
+        viewer.remove();
+    };
+
+    document.body.appendChild(viewer);
+    renderCurrent();
+    requestAnimationFrame(() => viewer.classList.add("show"));
+    document.addEventListener("keydown", onKey);
+    viewer.addEventListener("click", (e) => {
+        if (e.target === viewer || e.target.classList.contains("imageViewerBox")) close();
+    });
+}
+
 function openImagePreview(index, fromProfile = false) {
     const msg = chatHistory[index];
     if (!msg || !msg.image) return;
+    if (!fromProfile) {
+        openMediaGroupViewer(index, 0);
+        return;
+    }
     const old = document.getElementById("imageViewer");
     if (old) old.remove();
-
-    if (!document.getElementById("imgViewerStyle")) {
-        const st = document.createElement("style");
-        st.id = "imgViewerStyle";
-        st.textContent = `
-            .imageViewer{position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.96);display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:0;transition:.22s}
-            .imageViewer.show{opacity:1}
-            .imageViewerTop{position:absolute;top:0;left:0;right:0;display:flex;justify-content:flex-end;gap:10px;padding:14px}
-            .imageViewerClose,.imageViewerDownload{width:40px;height:40px;border-radius:50%;border:none;background:rgba(255,255,255,.15);color:#fff;font-size:18px;cursor:pointer;display:flex;align-items:center;justify-content:center;text-decoration:none}
-            .imageViewerBox{width:100%;height:100%;display:flex;align-items:center;justify-content:center;padding:60px 10px 90px}
-            .imageViewerImage{max-width:100%;max-height:100%;object-fit:contain;border-radius:10px}
-            .imageViewerBottom{position:absolute;bottom:0;left:0;right:0;display:flex;justify-content:center;gap:22px;padding:18px;background:linear-gradient(to top,rgba(0,0,0,.7),transparent)}
-            .ivBtn{display:flex;flex-direction:column;align-items:center;gap:4px;background:none;border:none;color:#fff;font-size:12px;cursor:pointer}
-            .ivBtn span:first-child{width:52px;height:52px;border-radius:50%;background:rgba(255,255,255,.15);display:flex;align-items:center;justify-content:center;font-size:22px}
-        `;
-        document.head.appendChild(st);
-    }
+    ensureViewerStyles();
 
     const viewer = document.createElement("div");
     viewer.id = "imageViewer";
     viewer.className = "imageViewer";
-    const actions = fromProfile ? "" : `
-        <div class="imageViewerBottom">
-            <button class="ivBtn" data-act="react" type="button"><span>😊</span><b>React</b></button>
-            <button class="ivBtn" data-act="reply" type="button"><span>↩️</span><b>Reply</b></button>
-            <button class="ivBtn" data-act="forward" type="button"><span>↗️</span><b>Forward</b></button>
-        </div>
-    `;
     viewer.innerHTML = `
         <div class="imageViewerTop">
-            <a class="imageViewerDownload" href="${escapeHTML(msg.image)}" download="${escapeHTML(msg.fileName || "aizerchat-image.jpg")}" aria-label="Download image" title="Download">⬇</a>
-            <button class="imageViewerClose" type="button" aria-label="Close image">✕</button>
+            <span class="imageViewerCounter"></span>
+            <div class="imageViewerTopActions">
+                <a class="imageViewerDownload" href="${escapeHTML(msg.image)}" download="${escapeHTML(msg.fileName || "aizerchat-image.jpg")}" aria-label="Download image" title="Download">⬇</a>
+                <button class="imageViewerClose" type="button" aria-label="Close image">✕</button>
+            </div>
         </div>
         <div class="imageViewerBox">
             <img src="${escapeHTML(msg.image)}" class="imageViewerImage" alt="Shared image">
         </div>
-        ${actions}
     `;
     document.body.appendChild(viewer);
     requestAnimationFrame(() => viewer.classList.add("show"));
@@ -1679,16 +2167,6 @@ function openImagePreview(index, fromProfile = false) {
     viewer.addEventListener("click", (e) => {
         if (e.target === viewer || e.target.classList.contains("imageViewerBox")) close();
     });
-    viewer.querySelectorAll("[data-act]").forEach((btn) => {
-        btn.addEventListener("click", (e) => {
-            e.stopPropagation();
-            const act = btn.getAttribute("data-act");
-            close();
-            if (act === "react") openReactionPicker(index);
-            if (act === "reply") startReply(index);
-            if (act === "forward") openForward(index);
-        });
-    });
 }
 
 async function openViewOnce(index) {
@@ -1698,13 +2176,58 @@ async function openViewOnce(index) {
     await updateDoc(doc(db, "chats", chatId, "messages", msg.id), { opened: true }).catch(() => {});
 
     const viewer = document.createElement("div");
-    viewer.className = "imageViewer show";
-    viewer.style.cssText = "position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.96);display:flex;flex-direction:column;align-items:center;justify-content:center;";
-    viewer.innerHTML = msg.image
-        ? `<button class="imageViewerClose" style="position:absolute;top:16px;right:16px;width:40px;height:40px;border-radius:50%;border:none;background:rgba(255,255,255,.15);color:#fff;font-size:20px;" type="button">✕</button><img src="${escapeHTML(msg.image)}" style="max-width:92%;max-height:80vh;border-radius:12px;">`
-        : `<button class="imageViewerClose" style="position:absolute;top:16px;right:16px;width:40px;height:40px;border-radius:50%;border:none;background:rgba(255,255,255,.15);color:#fff;font-size:20px;" type="button">✕</button><div style="color:#fff;text-align:center;">📄<br><small>View Once File</small></div>`;
+    viewer.className = "imageViewer show viewOnceProtectedViewer";
+    viewer.style.cssText = "position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.97);display:flex;flex-direction:column;align-items:center;justify-content:center;";
+    viewer.innerHTML = `
+        <div class="viewOncePrivacyShield">View Once hidden for privacy</div>
+        <button class="imageViewerClose" style="position:absolute;top:16px;right:16px;width:40px;height:40px;border-radius:50%;border:none;background:rgba(255,255,255,.15);color:#fff;font-size:20px;z-index:25;" type="button" aria-label="Close View Once">✕</button>
+        ${msg.image
+            ? `<img src="${escapeHTML(msg.image)}" alt="View Once photo" draggable="false" style="max-width:92%;max-height:80vh;border-radius:12px;">`
+            : `<div style="color:#fff;text-align:center;">📄<br><small>View Once File</small></div>`
+        }
+        <div style="position:absolute;bottom:22px;color:rgba(255,255,255,.65);font-size:12px;">🔒 Screenshots blocked • View Once</div>
+    `;
+
+    const preventContext = (e) => e.preventDefault();
+    const blockCaptureKeys = (e) => {
+        const key = String(e.key || "").toLowerCase();
+        if (
+            key === "printscreen" ||
+            ((e.ctrlKey || e.metaKey) && (key === "s" || key === "p" || key === "u")) ||
+            ((e.ctrlKey || e.metaKey) && e.shiftKey && ["s", "3", "4", "5"].includes(key))
+        ) {
+            e.preventDefault();
+            viewer.classList.add("is-blurred");
+            showToast("Screenshots are blocked for View Once media.");
+            setTimeout(() => viewer.classList.remove("is-blurred"), 1200);
+        }
+        if (key === "escape") cleanup();
+    };
+    const onBlurOrHidden = () => {
+        if (document.hidden || !document.hasFocus()) {
+            viewer.classList.add("is-blurred");
+        } else {
+            viewer.classList.remove("is-blurred");
+        }
+    };
+
+    const cleanup = () => {
+        document.removeEventListener("keydown", blockCaptureKeys);
+        window.removeEventListener("blur", onBlurOrHidden);
+        window.removeEventListener("focus", onBlurOrHidden);
+        document.removeEventListener("visibilitychange", onBlurOrHidden);
+        viewer.remove();
+    };
+
+    viewer.addEventListener("contextmenu", preventContext);
+    viewer.addEventListener("dragstart", preventContext);
+    document.addEventListener("keydown", blockCaptureKeys);
+    window.addEventListener("blur", onBlurOrHidden);
+    window.addEventListener("focus", onBlurOrHidden);
+    document.addEventListener("visibilitychange", onBlurOrHidden);
+
     document.body.appendChild(viewer);
-    viewer.querySelector(".imageViewerClose").onclick = () => viewer.remove();
+    viewer.querySelector(".imageViewerClose").onclick = cleanup;
 }
 
 // =========================================================

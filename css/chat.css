@@ -3291,5 +3291,310 @@ body.light-mode .newMessagesFab:hover{
     background:#FFFFFF;
 }
 
+/* =========================================
+   REPLIED IMAGE / VIDEO QUOTED CARD
+========================================= */
+
+.message.sent.dataMessage .replyInside,
+body.textMode .message.sent.dataMessage .replyInside,
+body.dataMode .message.sent.dataMessage .replyInside,
+body.light-mode .message.sent.dataMessage .replyInside {
+    background:#0C3770;
+    border-left:3px solid rgba(255,255,255,.30);
+    padding:6px 8px;
+    border-radius:8px;
+    margin-bottom:5px;
+}
+
+.message.sent.textMessage .replyInside,
+body.textMode .message.sent.textMessage .replyInside,
+body.dataMode .message.sent.textMessage .replyInside,
+body.light-mode .message.sent.textMessage .replyInside {
+    background:#004236;
+    border-left:3px solid rgba(255,255,255,.30);
+    padding:6px 8px;
+    border-radius:8px;
+    margin-bottom:5px;
+}
+
+.message.received .replyInside,
+body.textMode .message.received .replyInside,
+body.dataMode .message.received .replyInside,
+body.light-mode .message.received .replyInside {
+    background:#1A5EC6;
+    border-left:3px solid rgba(255,255,255,.30);
+    padding:6px 8px;
+    border-radius:8px;
+    margin-bottom:5px;
+}
+
+.replyInside.replyInsideMedia{
+    display:flex;
+    flex-direction:row;
+    align-items:center;
+    justify-content:space-between;
+    gap:10px;
+}
+
+.replyInsideMeta{
+    min-width:0;
+    flex:1;
+    display:flex;
+    flex-direction:column;
+    gap:2px;
+}
+
+.replyInside .replyInsideName{
+    font-size:13px;
+    font-weight:700;
+    line-height:1.25;
+    color:#FFFFFF;
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+}
+
+.replyInside .replyInsideMediaLabel{
+    font-size:12px;
+    line-height:1.25;
+    color:rgba(255,255,255,.78);
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+}
+
+.replyInsideThumb{
+    width:48px;
+    height:48px;
+    border-radius:6px;
+    object-fit:cover;
+    flex-shrink:0;
+    display:block;
+    background:rgba(0,0,0,.22);
+}
+
+/* =========================================
+   MULTI-MEDIA GRID (2x2) & VIDEO CELLS
+========================================= */
+
+.mediaGrid{
+    display:grid;
+    grid-template-columns:repeat(2, 1fr);
+    gap:2px;
+    width:236px;
+    max-width:100%;
+    border-radius:10px;
+    overflow:hidden;
+}
+
+.mediaGridCell{
+    position:relative;
+    aspect-ratio:1 / 1;
+    overflow:hidden;
+    border-radius:10px;
+    background:rgba(0,0,0,.28);
+    cursor:pointer;
+}
+
+.mediaGrid.count-3 .mediaGridCell:last-child{
+    grid-column:span 2;
+    aspect-ratio:2 / 1;
+}
+
+.mediaGridCell img,
+.mediaGridCell video{
+    width:100%;
+    height:100%;
+    object-fit:cover;
+    display:block;
+}
+
+.mediaSingleVideo{
+    position:relative;
+    width:220px;
+    max-width:100%;
+    aspect-ratio:4 / 3;
+    border-radius:10px;
+    overflow:hidden;
+    background:rgba(0,0,0,.3);
+    cursor:pointer;
+}
+
+.mediaSingleVideo img,
+.mediaSingleVideo video{
+    width:100%;
+    height:100%;
+    object-fit:cover;
+    display:block;
+}
+
+.mediaVideoPlayBtn{
+    position:absolute;
+    top:50%;
+    left:50%;
+    transform:translate(-50%, -50%);
+    width:44px;
+    height:44px;
+    border-radius:50%;
+    border:2px solid #FFFFFF;
+    background:rgba(0,0,0,.36);
+    backdrop-filter:blur(4px);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    color:#FFFFFF;
+    pointer-events:none;
+    box-shadow:0 4px 14px rgba(0,0,0,.35);
+}
+
+.mediaVideoDuration{
+    position:absolute;
+    left:6px;
+    bottom:5px;
+    font-size:11px;
+    font-weight:600;
+    line-height:1.1;
+    color:#FFFFFF;
+    text-shadow:0 1px 4px rgba(0,0,0,.85);
+    pointer-events:none;
+}
+
+.mediaGridCell.is-overflow img,
+.mediaGridCell.is-overflow video{
+    filter:blur(5px) brightness(.72);
+    transform:scale(1.1);
+}
+
+.mediaOverflowOverlay{
+    position:absolute;
+    inset:0;
+    background:rgba(0,0,0,.44);
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    font-size:22px;
+    font-weight:700;
+    color:#FFFFFF;
+    letter-spacing:-.02em;
+    pointer-events:none;
+}
+
+.mediaCaptionText{
+    margin-top:5px;
+    font-size:14px;
+    line-height:1.35;
+    color:#FFFFFF;
+    word-break:break-word;
+}
+
+.attachmentCaptionInput{
+    width:100%;
+    height:40px;
+    padding:0 13px;
+    border-radius:12px;
+    border:1px solid var(--line);
+    background:rgba(255,255,255,.06);
+    color:var(--text);
+    font-size:13.5px;
+    outline:none;
+}
+
+.attachmentCaptionInput:focus{
+    border-color:#2A7FFF;
+}
+
+.attachmentPreviewGrid{
+    display:grid;
+    grid-template-columns:repeat(2, 1fr);
+    gap:4px;
+    width:100%;
+    max-height:240px;
+    overflow:hidden;
+    border-radius:12px;
+}
+
+.attachmentPreviewCell{
+    position:relative;
+    aspect-ratio:1 / 1;
+    overflow:hidden;
+    border-radius:8px;
+    background:rgba(0,0,0,.35);
+}
+
+.attachmentPreviewCell img,
+.attachmentPreviewCell video{
+    width:100%;
+    height:100%;
+    object-fit:cover;
+    display:block;
+}
+
+/* =========================================
+   VIEW ONCE — OPENED SMALL PILL STATE
+========================================= */
+
+.message.viewOnceOpenedBubble{
+    width:fit-content;
+    max-width:75%;
+    padding:8px 12px !important;
+    border-radius:20px !important;
+}
+
+.viewOnceOpenedPill{
+    display:inline-flex;
+    align-items:center;
+    gap:7px;
+    white-space:nowrap;
+}
+
+.viewOnceOpenedIcon{
+    width:15px;
+    height:15px;
+    flex-shrink:0;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    color:rgba(255,255,255,.88);
+}
+
+.viewOnceOpenedText{
+    font-style:italic;
+    font-size:13px;
+    font-weight:500;
+    line-height:1.2;
+    color:#FFFFFF;
+}
+
+.viewOnceProtectedViewer{
+    user-select:none;
+    -webkit-user-select:none;
+    -webkit-touch-callout:none;
+}
+
+.viewOnceProtectedViewer img,
+.viewOnceProtectedViewer video{
+    pointer-events:none;
+    user-select:none;
+    -webkit-user-drag:none;
+}
+
+.viewOncePrivacyShield{
+    position:absolute;
+    inset:0;
+    background:#000000;
+    color:#FFFFFF;
+    display:none;
+    align-items:center;
+    justify-content:center;
+    font-size:14px;
+    font-weight:600;
+    z-index:20;
+}
+
+.viewOnceProtectedViewer.is-blurred .viewOncePrivacyShield{
+    display:flex;
+}
+
+
 
 

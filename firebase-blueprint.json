@@ -85,9 +85,12 @@
       "properties": {
         "senderId": { "type": "string", "maxLength": 128 },
         "senderName": { "type": "string", "maxLength": 80 },
-        "type": { "type": "string", "enum": ["text", "image", "audio", "file", "viewOnce", "viewonce"] },
+        "type": { "type": "string", "enum": ["text", "image", "video", "mediaGroup", "audio", "file", "viewOnce", "viewonce"] },
         "text": { "type": "string", "maxLength": 4000 },
         "image": { "type": "string", "maxLength": 950000 },
+        "video": { "type": "string", "maxLength": 950000 },
+        "thumb": { "type": "string", "maxLength": 300000 },
+        "mediaItems": { "type": "array" },
         "audio": { "type": "string", "maxLength": 950000 },
         "audioDuration": { "type": "number" },
         "duration": { "type": "string", "maxLength": 32 },
@@ -105,6 +108,9 @@
         "editedAt": { "type": "string", "maxLength": 32 },
         "replyTo": { "type": "string", "maxLength": 128 },
         "replyText": { "type": "string", "maxLength": 1000 },
+        "replySenderName": { "type": "string", "maxLength": 80 },
+        "replyMediaType": { "type": "string", "enum": ["image", "video"] },
+        "replyThumb": { "type": "string", "maxLength": 150000 },
         "reactions": { "type": "object" },
         "createdAt": { "type": "string", "format": "date-time" },
         "createdAtMs": { "type": "number" }

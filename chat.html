@@ -99,7 +99,7 @@
             <button id="wallpaperBtn" type="button">🎨 Wallpaper</button>
         </div>
 
-        <input type="file" id="galleryInput" accept="image/*" hidden>
+        <input type="file" id="galleryInput" accept="image/*,video/*" multiple hidden>
         <input type="file" id="fileInput" hidden>
         <input type="file" id="cameraInput" accept="image/*" capture="environment" hidden>
         <input type="file" id="wallpaperGalleryInput" accept="image/*" hidden>
@@ -201,7 +201,8 @@
             <div id="attachmentFileName"></div>
             <div id="attachmentFileSize"></div>
         </div>
-        <label class="viewOnceOption">
+        <input id="attachmentCaption" class="attachmentCaptionInput" type="text" placeholder="Add a caption..." autocomplete="off">
+        <label class="viewOnceOption" id="viewOnceOptionRow">
             <input type="checkbox" id="viewOnceCheck">
             <span>👁 View once</span>
         </label>

@@ -8,8 +8,11 @@ import {
   ArrowLeft,
   Camera,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Download,
+  Eye,
   FileText,
   Image as ImageIcon,
   Mic,
@@ -18,6 +21,7 @@ import {
   Paperclip,
   Phone,
   PhoneOff,
+  Play,
   Reply,
   RotateCcw,
   Search,
@@ -31,10 +35,20 @@ import {
 type ChatMode = 'text' | 'data';
 type MessageSender = 'me' | 'them';
 
+interface MediaItem {
+  kind: 'image' | 'video';
+  url: string;
+  thumbUrl?: string;
+  duration?: string;
+  fileName?: string;
+}
+
 interface ReplyQuote {
   id: string;
   senderName: string;
   text: string;
+  mediaType?: 'image' | 'video';
+  thumbUrl?: string;
 }
 
 interface ReactionEntry {
@@ -51,6 +65,9 @@ interface ChatMessage {
   read?: boolean;
   replyTo?: ReplyQuote;
   imageUrl?: string;
+  mediaItems?: MediaItem[];
+  viewOnce?: boolean;
+  viewOnceOpened?: boolean;
   fileName?: string;
   reactions?: Record<string, ReactionEntry>;
 }
@@ -163,6 +180,64 @@ const WALLPAPER_PRESETS: WallpaperPreset[] = [
     },
   },
 ];
+
+function formatVideoDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const whole = Math.max(0, Math.round(seconds));
+  const mins = Math.floor(whole / 60);
+  const secs = whole % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+function extractReactVideoMeta(file: File): Promise<{ duration: string; thumbUrl?: string }> {
+  return new Promise((resolve) => {
+    const objectUrl = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    video.preload = 'metadata';
+    video.muted = true;
+    video.playsInline = true;
+
+    const done = (duration: string, thumbUrl?: string) => {
+      resolve({ duration, thumbUrl });
+    };
+
+    video.onloadedmetadata = () => {
+      const duration = formatVideoDuration(video.duration);
+      const seekTo = Math.min(0.4, Math.max(0, (video.duration || 0) / 3));
+      video.currentTime = seekTo;
+      video.onseeked = () => {
+        try {
+          const maxDim = 420;
+          const scale = Math.min(
+            1,
+            maxDim / Math.max(video.videoWidth || 1, video.videoHeight || 1)
+          );
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round((video.videoWidth || 320) * scale));
+          canvas.height = Math.max(1, Math.round((video.videoHeight || 240) * scale));
+          const ctx = canvas.getContext('2d');
+          if (ctx) {
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+            const thumbUrl = canvas.toDataURL('image/jpeg', 0.72);
+            URL.revokeObjectURL(objectUrl);
+            done(duration, thumbUrl);
+            return;
+          }
+        } catch {
+          // Ignore canvas errors
+        }
+        URL.revokeObjectURL(objectUrl);
+        done(duration);
+      };
+    };
+
+    video.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      done('0:00');
+    };
+    video.src = objectUrl;
+  });
+}
 
 function readStoredWallpaper(): WallpaperConfig {
   try {
@@ -309,12 +384,19 @@ export default function App() {
   const [isRecording, setIsRecording] = useState(false);
   const [backNotice, setBackNotice] = useState(false);
   const [reactionPickerMsgId, setReactionPickerMsgId] = useState<string | null>(null);
-  const [viewerImage, setViewerImage] = useState<ChatMessage | null>(null);
-  const [pendingPasteImage, setPendingPasteImage] = useState<{
-    url: string;
+  const [viewerState, setViewerState] = useState<{
+    message: ChatMessage;
+    items: MediaItem[];
+    index: number;
+  } | null>(null);
+  const [viewOnceModal, setViewOnceModal] = useState<ChatMessage | null>(null);
+  const [viewOncePrivacyBlur, setViewOncePrivacyBlur] = useState(false);
+  const [pendingPasteMedia, setPendingPasteMedia] = useState<{
+    items: MediaItem[];
     fileName: string;
     fileSize: string;
     caption: string;
+    viewOnce: boolean;
   } | null>(null);
 
   const [wallpaper, setWallpaper] = useState<WallpaperConfig>(() => readStoredWallpaper());
@@ -408,8 +490,9 @@ export default function App() {
         setReactionPickerMsgId(null);
         setCallMenuOpen(false);
         setAttachOpen(false);
-        setViewerImage(null);
-        setPendingPasteImage(null);
+        setViewerState(null);
+        setViewOnceModal(null);
+        setPendingPasteMedia(null);
         setWallpaperModalOpen(false);
       }
     };
@@ -440,6 +523,39 @@ export default function App() {
       window.removeEventListener('paste', handleWindowPaste);
     };
   }, []);
+
+  // Screenshot blocking & privacy shield when View Once viewer is active
+  useEffect(() => {
+    if (!viewOnceModal) {
+      setViewOncePrivacyBlur(false);
+      return;
+    }
+    const handleCaptureAttempt = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      if (
+        key === 'printscreen' ||
+        ((e.ctrlKey || e.metaKey) && (key === 's' || key === 'p' || key === 'u')) ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && ['s', '3', '4', '5'].includes(key))
+      ) {
+        e.preventDefault();
+        setViewOncePrivacyBlur(true);
+        window.setTimeout(() => setViewOncePrivacyBlur(false), 1200);
+      }
+    };
+    const handleVisibilityOrBlur = () => {
+      setViewOncePrivacyBlur(document.hidden || !document.hasFocus());
+    };
+    window.addEventListener('keydown', handleCaptureAttempt);
+    window.addEventListener('blur', handleVisibilityOrBlur);
+    window.addEventListener('focus', handleVisibilityOrBlur);
+    document.addEventListener('visibilitychange', handleVisibilityOrBlur);
+    return () => {
+      window.removeEventListener('keydown', handleCaptureAttempt);
+      window.removeEventListener('blur', handleVisibilityOrBlur);
+      window.removeEventListener('focus', handleVisibilityOrBlur);
+      document.removeEventListener('visibilitychange', handleVisibilityOrBlur);
+    };
+  }, [viewOnceModal]);
 
   // Active call timer
   useEffect(() => {
@@ -488,6 +604,31 @@ export default function App() {
     const currentMode = readStoredMode();
     setSendMode(currentMode);
 
+    let replyQuote: ReplyQuote | undefined;
+    if (replyingTo) {
+      const senderLabel = replyingTo.sender === 'me' ? 'You' : 'Yaw';
+      let mediaType: 'image' | 'video' | undefined;
+      let thumbUrl: string | undefined;
+
+      if (!replyingTo.viewOnce) {
+        if (replyingTo.mediaItems && replyingTo.mediaItems.length > 0) {
+          const first = replyingTo.mediaItems[0];
+          mediaType = first.kind;
+          thumbUrl = first.thumbUrl || first.url;
+        } else if (replyingTo.imageUrl) {
+          mediaType = 'image';
+          thumbUrl = replyingTo.imageUrl;
+        }
+      }
+
+      replyQuote = {
+        id: replyingTo.id,
+        senderName: senderLabel,
+        text: replyingTo.text || replyingTo.fileName || (mediaType === 'video' ? 'Video' : 'Photo'),
+        ...(mediaType ? { mediaType, thumbUrl } : {}),
+      };
+    }
+
     const newMessage: ChatMessage = {
       id: `msg-${Date.now()}`,
       sender: 'me',
@@ -495,15 +636,7 @@ export default function App() {
       mode: currentMode,
       timestamp: formatCurrentTime(),
       read: false,
-      ...(replyingTo
-        ? {
-            replyTo: {
-              id: replyingTo.id,
-              senderName: replyingTo.sender === 'me' ? 'You' : 'Yaw',
-              text: replyingTo.text || replyingTo.fileName || 'Photo',
-            },
-          }
-        : {}),
+      ...(replyQuote ? { replyTo: replyQuote } : {}),
     };
 
     setMessages((prev) => [...prev, newMessage]);
@@ -543,11 +676,12 @@ export default function App() {
   const openPastedImagePreview = (file: File) => {
     const objectUrl = URL.createObjectURL(file);
     const kb = Math.max(1, Math.round(file.size / 1024));
-    setPendingPasteImage({
-      url: objectUrl,
+    setPendingPasteMedia({
+      items: [{ kind: 'image', url: objectUrl, fileName: file.name || `pasted-image-${Date.now()}.png` }],
       fileName: file.name || `pasted-image-${Date.now()}.png`,
       fileSize: kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`,
       caption: '',
+      viewOnce: false,
     });
   };
 
@@ -568,43 +702,37 @@ export default function App() {
   };
 
   const handleSendPendingImage = () => {
-    if (!pendingPasteImage) return;
-    const currentMode = readStoredMode();
-    setSendMode(currentMode);
-    setMessages((prev) => [
-      ...prev,
-      {
-        id: `msg-${Date.now()}`,
-        sender: 'me',
-        text: pendingPasteImage.caption.trim() || pendingPasteImage.fileName,
-        imageUrl: pendingPasteImage.url,
-        mode: currentMode,
-        timestamp: formatCurrentTime(),
-        read: false,
-      },
-    ]);
-    setPendingPasteImage(null);
-  };
-
-  const handleFilePicked = (e: React.ChangeEvent<HTMLInputElement>, kind: 'image' | 'file') => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    if (!pendingPasteMedia || pendingPasteMedia.items.length === 0) return;
     const currentMode = readStoredMode();
     setSendMode(currentMode);
 
-    if (kind === 'image') {
-      openPastedImagePreview(file);
-      e.target.value = '';
-      setAttachOpen(false);
-      return;
+    const isSingleImage =
+      pendingPasteMedia.items.length === 1 && pendingPasteMedia.items[0].kind === 'image';
+
+    if (isSingleImage) {
+      const single = pendingPasteMedia.items[0];
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `msg-${Date.now()}`,
+          sender: 'me',
+          text: pendingPasteMedia.caption.trim(),
+          imageUrl: single.url,
+          viewOnce: pendingPasteMedia.viewOnce,
+          viewOnceOpened: false,
+          mode: currentMode,
+          timestamp: formatCurrentTime(),
+          read: false,
+        },
+      ]);
     } else {
       setMessages((prev) => [
         ...prev,
         {
           id: `msg-${Date.now()}`,
           sender: 'me',
-          text: `Shared file: ${file.name}`,
-          fileName: file.name,
+          text: pendingPasteMedia.caption.trim(),
+          mediaItems: pendingPasteMedia.items,
           mode: currentMode,
           timestamp: formatCurrentTime(),
           read: false,
@@ -612,8 +740,75 @@ export default function App() {
       ]);
     }
 
+    setPendingPasteMedia(null);
+  };
+
+  const handleFilePicked = async (e: React.ChangeEvent<HTMLInputElement>, kind: 'image' | 'file') => {
+    const picked = Array.from(e.target.files || []);
     e.target.value = '';
     setAttachOpen(false);
+    if (picked.length === 0) return;
+
+    const currentMode = readStoredMode();
+    setSendMode(currentMode);
+
+    if (kind === 'image') {
+      const mediaFiles = picked.filter(
+        (f) => f.type.startsWith('image/') || f.type.startsWith('video/')
+      );
+      if (mediaFiles.length === 0) return;
+
+      let totalBytes = 0;
+      const items: MediaItem[] = [];
+      for (const f of mediaFiles.slice(0, 12)) {
+        totalBytes += f.size;
+        const url = URL.createObjectURL(f);
+        if (f.type.startsWith('video/')) {
+          const meta = await extractReactVideoMeta(f);
+          items.push({
+            kind: 'video',
+            url,
+            thumbUrl: meta.thumbUrl,
+            duration: meta.duration,
+            fileName: f.name,
+          });
+        } else {
+          items.push({ kind: 'image', url, fileName: f.name });
+        }
+      }
+
+      const kb = Math.max(1, Math.round(totalBytes / 1024));
+      setPendingPasteMedia({
+        items,
+        fileName: items.length > 1 ? `${items.length} photos/videos` : mediaFiles[0].name,
+        fileSize: kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`,
+        caption: '',
+        viewOnce: false,
+      });
+      return;
+    }
+
+    const file = picked[0];
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `msg-${Date.now()}`,
+        sender: 'me',
+        text: `Shared file: ${file.name}`,
+        fileName: file.name,
+        mode: currentMode,
+        timestamp: formatCurrentTime(),
+        read: false,
+      },
+    ]);
+  };
+
+  const handleOpenViewOnce = (msg: ChatMessage) => {
+    if (!msg.viewOnce || msg.viewOnceOpened) return;
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msg.id ? { ...m, viewOnceOpened: true } : m))
+    );
+    setViewOnceModal(msg);
   };
 
   const scrollToMessage = (id: string) => {
@@ -920,7 +1115,16 @@ export default function App() {
               : 'bg-[#134E9E] text-white rounded-br-[4px] mr-[5px] shadow-[0_3px_12px_rgba(19,78,158,0.32)]';
 
             const tailColor = !isMe ? '#2A7FFF' : msg.mode === 'text' ? '#005C4B' : '#134E9E';
-            const hasMediaAttachment = Boolean(msg.imageUrl || msg.fileName);
+            const quotedBg = !isMe
+              ? 'bg-[#1A5EC6]'
+              : msg.mode === 'text'
+              ? 'bg-[#004236]'
+              : 'bg-[#0C3770]';
+            const isOpenedViewOnce = Boolean(msg.viewOnce && msg.viewOnceOpened);
+            const hasMediaGrid = Boolean(msg.mediaItems && msg.mediaItems.length > 0);
+            const hasMediaAttachment = Boolean(
+              msg.imageUrl || hasMediaGrid || msg.fileName || msg.viewOnce
+            );
 
             return (
               <div
@@ -950,7 +1154,11 @@ export default function App() {
                     e.preventDefault();
                     setReactionPickerMsgId(msg.id);
                   }}
-                  className={`relative w-fit max-w-[75%] px-[8px] py-[6px] rounded-[18px] text-[14px] leading-[1.35] break-words select-none transition-transform duration-150 ${bubbleColorClasses} ${
+                  className={`relative w-fit max-w-[75%] ${
+                    isOpenedViewOnce
+                      ? 'px-[12px] py-[8px] rounded-[20px]'
+                      : 'px-[8px] py-[6px] rounded-[18px]'
+                  } text-[14px] leading-[1.35] break-words select-none transition-transform duration-150 ${bubbleColorClasses} ${
                     isActiveMatch
                       ? 'ring-2 ring-white scale-[1.01]'
                       : isSearchMatch
@@ -1005,61 +1213,203 @@ export default function App() {
                     }}
                   />
 
-                  {msg.replyTo && (
-                    <button
-                      type="button"
-                      onClick={() => scrollToMessage(msg.replyTo!.id)}
-                      className="w-full text-left flex flex-col gap-0.5 px-2 py-1 mb-1 rounded-[10px] bg-black/20 border border-white/15 cursor-pointer"
-                    >
-                      <span className="text-[10px] font-semibold text-white">
-                        {msg.replyTo.senderName}
+                  {isOpenedViewOnce ? (
+                    <div className="inline-flex items-center gap-[7px] whitespace-nowrap">
+                      <RotateCcw className="w-[15px] h-[15px] shrink-0 text-white/85" />
+                      <span className="italic text-[13px] font-medium leading-none text-white">
+                        Opened
                       </span>
-                      <span className="text-[11px] text-white/85 truncate">{msg.replyTo.text}</span>
-                    </button>
-                  )}
-
-                  {msg.imageUrl && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setViewerImage(msg);
-                      }}
-                      aria-label="Open attached image"
-                      className="block p-0 border-0 bg-transparent rounded-[12px] mb-1 overflow-hidden cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                    >
-                      <img
-                        src={msg.imageUrl}
-                        alt={msg.text}
-                        className="block max-w-[220px] w-full rounded-[12px] object-cover"
-                      />
-                    </button>
-                  )}
-
-                  {msg.fileName && (
-                    <div className="flex items-center gap-2 py-0.5">
-                      <FileText className="w-4 h-4 shrink-0 text-white" />
-                      <span className="text-[13px] font-medium truncate">{msg.fileName}</span>
-                    </div>
-                  )}
-
-                  {hasMediaAttachment ? (
-                    <div className="mt-[2px] flex items-center justify-end gap-[3px] leading-none">
-                      <span className="inline-flex items-center text-[10px] leading-none text-white/70 tabular-nums whitespace-nowrap">
-                        {msg.timestamp}
-                      </span>
-                      {isMe && <DoubleTickIcon read={msg.read} />}
-                    </div>
-                  ) : (
-                    <div>
-                      <span className="whitespace-pre-wrap">{msg.text}</span>
-                      <span className="inline-flex items-center gap-[3px] ml-[4px] align-middle leading-none whitespace-nowrap">
+                      <span className="inline-flex items-center gap-[3px] ml-[2px] leading-none whitespace-nowrap">
                         <span className="inline-flex items-center text-[10px] leading-none text-white/70 tabular-nums">
                           {msg.timestamp}
                         </span>
                         {isMe && <DoubleTickIcon read={msg.read} />}
                       </span>
                     </div>
+                  ) : (
+                    <>
+                      {msg.replyTo && (
+                        <button
+                          type="button"
+                          onClick={() => scrollToMessage(msg.replyTo!.id)}
+                          className={`w-full text-left px-[8px] py-[6px] mb-[5px] rounded-[8px] border-l-[3px] border-white/30 cursor-pointer ${quotedBg} ${
+                            msg.replyTo.mediaType
+                              ? 'flex items-center justify-between gap-2.5'
+                              : 'flex flex-col gap-0.5'
+                          }`}
+                        >
+                          {msg.replyTo.mediaType ? (
+                            <>
+                              <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+                                <span className="text-[13px] font-bold leading-tight text-white truncate">
+                                  {msg.replyTo.senderName}
+                                </span>
+                                <span className="text-[12px] leading-tight text-white/80 truncate">
+                                  {msg.replyTo.mediaType === 'video' ? '🎥 Video' : '🖼️ Photo'}
+                                </span>
+                              </div>
+                              {msg.replyTo.thumbUrl && (
+                                <img
+                                  src={msg.replyTo.thumbUrl}
+                                  alt="Replied media"
+                                  className="w-[48px] h-[48px] rounded-[6px] object-cover shrink-0 bg-black/20"
+                                />
+                              )}
+                            </>
+                          ) : (
+                            <>
+                              <span className="text-[13px] font-bold leading-tight text-white truncate">
+                                {msg.replyTo.senderName}
+                              </span>
+                              <span className="text-[12px] text-white/80 truncate">
+                                {msg.replyTo.text}
+                              </span>
+                            </>
+                          )}
+                        </button>
+                      )}
+
+                      {msg.viewOnce ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenViewOnce(msg);
+                          }}
+                          className="w-[150px] min-h-[56px] rounded-[12px] bg-white/15 hover:bg-white/20 text-white flex items-center justify-center gap-2 text-[13.5px] font-semibold cursor-pointer mb-1 transition"
+                        >
+                          <Eye className="w-4 h-4" />
+                          <span>View Once</span>
+                        </button>
+                      ) : hasMediaGrid ? (
+                        <div className="grid grid-cols-2 gap-[2px] w-[236px] max-w-full rounded-[10px] overflow-hidden mb-1">
+                          {msg.mediaItems!.slice(0, 4).map((item, cellIdx) => {
+                            const total = msg.mediaItems!.length;
+                            const overflowCount = Math.max(0, total - 4);
+                            const isOverflowCell = cellIdx === 3 && overflowCount > 0;
+                            const isThreeLast = total === 3 && cellIdx === 2;
+                            const previewSrc = item.thumbUrl || item.url;
+                            return (
+                              <button
+                                key={`${msg.id}-cell-${cellIdx}`}
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setViewerState({
+                                    message: msg,
+                                    items: msg.mediaItems!,
+                                    index: cellIdx,
+                                  });
+                                }}
+                                aria-label={`Open media ${cellIdx + 1}`}
+                                className={`relative p-0 border-0 rounded-[10px] overflow-hidden bg-black/30 cursor-pointer ${
+                                  isThreeLast ? 'col-span-2 aspect-[2/1]' : 'aspect-square'
+                                }`}
+                              >
+                                {item.kind === 'video' && !item.thumbUrl ? (
+                                  <video
+                                    src={item.url}
+                                    muted
+                                    playsInline
+                                    preload="metadata"
+                                    className={`w-full h-full object-cover ${
+                                      isOverflowCell ? 'blur-[4px] brightness-75 scale-110' : ''
+                                    }`}
+                                  />
+                                ) : (
+                                  <img
+                                    src={previewSrc}
+                                    alt={item.fileName || `Media ${cellIdx + 1}`}
+                                    className={`w-full h-full object-cover ${
+                                      isOverflowCell ? 'blur-[4px] brightness-75 scale-110' : ''
+                                    }`}
+                                  />
+                                )}
+                                {item.kind === 'video' && !isOverflowCell && (
+                                  <>
+                                    <span className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-11 h-11 rounded-full border-2 border-white bg-black/35 backdrop-blur-sm flex items-center justify-center text-white shadow-lg">
+                                      <Play className="w-5 h-5 fill-current ml-0.5" />
+                                    </span>
+                                    <span className="pointer-events-none absolute left-1.5 bottom-1 text-[11px] font-semibold text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]">
+                                      {item.duration || '0:00'}
+                                    </span>
+                                  </>
+                                )}
+                                {isOverflowCell && (
+                                  <span className="pointer-events-none absolute inset-0 bg-black/45 flex items-center justify-center text-[22px] font-bold text-white">
+                                    +{overflowCount}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : msg.imageUrl ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setViewerState({
+                              message: msg,
+                              items: [
+                                {
+                                  kind: 'image',
+                                  url: msg.imageUrl!,
+                                  fileName: msg.text || 'aizerchat-image.png',
+                                },
+                              ],
+                              index: 0,
+                            });
+                          }}
+                          aria-label="Open attached image"
+                          className="block p-0 border-0 bg-transparent rounded-[12px] mb-1 overflow-hidden cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                        >
+                          <img
+                            src={msg.imageUrl}
+                            alt={msg.text || 'Shared photo'}
+                            className="block max-w-[220px] w-full rounded-[12px] object-cover"
+                          />
+                        </button>
+                      ) : null}
+
+                      {msg.fileName && (
+                        <div className="flex items-center gap-2 py-0.5">
+                          <FileText className="w-4 h-4 shrink-0 text-white" />
+                          <span className="text-[13px] font-medium truncate">{msg.fileName}</span>
+                        </div>
+                      )}
+
+                      {hasMediaAttachment ? (
+                        msg.text ? (
+                          <div className="mt-0.5">
+                            <span className="whitespace-pre-wrap">{msg.text}</span>
+                            <span className="inline-flex items-center gap-[3px] ml-[4px] align-middle leading-none whitespace-nowrap">
+                              <span className="inline-flex items-center text-[10px] leading-none text-white/70 tabular-nums">
+                                {msg.timestamp}
+                              </span>
+                              {isMe && <DoubleTickIcon read={msg.read} />}
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="mt-[2px] flex items-center justify-end gap-[3px] leading-none">
+                            <span className="inline-flex items-center text-[10px] leading-none text-white/70 tabular-nums whitespace-nowrap">
+                              {msg.timestamp}
+                            </span>
+                            {isMe && <DoubleTickIcon read={msg.read} />}
+                          </div>
+                        )
+                      ) : (
+                        <div>
+                          <span className="whitespace-pre-wrap">{msg.text}</span>
+                          <span className="inline-flex items-center gap-[3px] ml-[4px] align-middle leading-none whitespace-nowrap">
+                            <span className="inline-flex items-center text-[10px] leading-none text-white/70 tabular-nums">
+                              {msg.timestamp}
+                            </span>
+                            {isMe && <DoubleTickIcon read={msg.read} />}
+                          </span>
+                        </div>
+                      )}
+                    </>
                   )}
 
                   {msg.reactions && Object.keys(msg.reactions).length > 0 && (
@@ -1193,7 +1543,8 @@ export default function App() {
           <input
             ref={galleryInputRef}
             type="file"
-            accept="image/*"
+            accept="image/*,video/*"
+            multiple
             onChange={(e) => handleFilePicked(e, 'image')}
             className="hidden"
           />
@@ -1387,13 +1738,13 @@ export default function App() {
           </div>
         )}
 
-        {/* IMAGE MODAL (OPENED ON CLICKING BUBBLE IMAGE) */}
-        {viewerImage?.imageUrl && (
+        {/* IMAGE / VIDEO / MEDIA GROUP VIEWER MODAL */}
+        {viewerState && viewerState.items[viewerState.index] && (
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Attached image preview"
-            onClick={() => setViewerImage(null)}
+            aria-label="Attached media preview"
+            onClick={() => setViewerState(null)}
             className="fixed inset-0 z-50 bg-black/92 backdrop-blur-md flex flex-col justify-between p-4"
           >
             <div
@@ -1402,25 +1753,27 @@ export default function App() {
             >
               <div className="min-w-0">
                 <p className="m-0 text-sm font-semibold text-white truncate">
-                  {viewerImage.sender === 'me' ? 'You' : 'Yaw'}
+                  {viewerState.message.sender === 'me' ? 'You' : 'Yaw'}
                 </p>
                 <p className="m-0 text-[11px] text-white/60 tabular-nums">
-                  {viewerImage.timestamp}
+                  {viewerState.items.length > 1
+                    ? `${viewerState.index + 1} / ${viewerState.items.length} • ${viewerState.message.timestamp}`
+                    : viewerState.message.timestamp}
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <a
-                  href={viewerImage.imageUrl}
-                  download={viewerImage.text || 'aizerchat-image.png'}
-                  aria-label="Download image"
+                  href={viewerState.items[viewerState.index].url}
+                  download={viewerState.items[viewerState.index].fileName || 'aizerchat-media'}
+                  aria-label="Download media"
                   className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition"
                 >
                   <Download className="w-[18px] h-[18px]" />
                 </a>
                 <button
                   type="button"
-                  onClick={() => setViewerImage(null)}
-                  aria-label="Close image modal"
+                  onClick={() => setViewerState(null)}
+                  aria-label="Close media modal"
                   className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition cursor-pointer"
                 >
                   <X className="w-5 h-5" />
@@ -1428,13 +1781,60 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex-1 min-h-0 flex items-center justify-center py-4">
-              <img
-                src={viewerImage.imageUrl}
-                alt={viewerImage.text}
-                onClick={(e) => e.stopPropagation()}
-                className="max-w-full max-h-[80vh] object-contain rounded-2xl shadow-2xl"
-              />
+            <div className="relative flex-1 min-h-0 flex items-center justify-center py-4">
+              {viewerState.items.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Previous media"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setViewerState((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              index: (prev.index - 1 + prev.items.length) % prev.items.length,
+                            }
+                          : null
+                      );
+                    }}
+                    className="absolute left-2 w-10 h-10 rounded-full bg-white/20 hover:bg-white/30 text-white flex items-center justify-center cursor-pointer z-10"
+                  >
+                    <ChevronLeft className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Next media"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setViewerState((prev) =>
+                        prev ? { ...prev, index: (prev.index + 1) % prev.items.length } : null
+                      );
+                    }}
+                    className="absolute right-2 w-10 h-10 rounded-full bg-white/20 hover:bg-white/30 text-white flex items-center justify-center cursor-pointer z-10"
+                  >
+                    <ChevronRight className="w-5 h-5" />
+                  </button>
+                </>
+              )}
+              {viewerState.items[viewerState.index].kind === 'video' ? (
+                <video
+                  src={viewerState.items[viewerState.index].url}
+                  poster={viewerState.items[viewerState.index].thumbUrl}
+                  controls
+                  autoPlay
+                  playsInline
+                  onClick={(e) => e.stopPropagation()}
+                  className="max-w-full max-h-[80vh] rounded-2xl shadow-2xl"
+                />
+              ) : (
+                <img
+                  src={viewerState.items[viewerState.index].url}
+                  alt={viewerState.message.text || 'Media preview'}
+                  onClick={(e) => e.stopPropagation()}
+                  className="max-w-full max-h-[80vh] object-contain rounded-2xl shadow-2xl"
+                />
+              )}
             </div>
 
             <div
@@ -1444,8 +1844,8 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => {
-                  const target = viewerImage;
-                  setViewerImage(null);
+                  const target = viewerState.message;
+                  setViewerState(null);
                   setReplyingTo(target);
                 }}
                 className="px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition"
@@ -1457,13 +1857,55 @@ export default function App() {
           </div>
         )}
 
-        {/* PASTED / SELECTED IMAGE PREVIEW MODAL */}
-        {pendingPasteImage && (
+        {/* VIEW ONCE PROTECTED MODAL (WITH SCREENSHOT BLOCK) */}
+        {viewOnceModal?.imageUrl && (
           <div
             role="dialog"
             aria-modal="true"
-            aria-label="Send pasted image"
-            onClick={() => setPendingPasteImage(null)}
+            aria-label="View Once media"
+            onContextMenu={(e) => e.preventDefault()}
+            onClick={() => setViewOnceModal(null)}
+            className="fixed inset-0 z-50 bg-black/96 flex flex-col items-center justify-between p-4 select-none"
+          >
+            <div className="w-full flex justify-end">
+              <button
+                type="button"
+                onClick={() => setViewOnceModal(null)}
+                aria-label="Close View Once"
+                className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="relative flex-1 min-h-0 w-full flex items-center justify-center"
+            >
+              <img
+                src={viewOnceModal.imageUrl}
+                alt="View Once"
+                draggable={false}
+                className={`max-w-full max-h-[80vh] object-contain rounded-2xl pointer-events-none transition ${
+                  viewOncePrivacyBlur ? 'blur-2xl opacity-15' : ''
+                }`}
+              />
+              {viewOncePrivacyBlur && (
+                <div className="absolute inset-0 flex items-center justify-center text-white text-sm font-semibold">
+                  Hidden for privacy — screenshots blocked
+                </div>
+              )}
+            </div>
+            <p className="m-0 pb-2 text-xs text-white/60">🔒 Screenshots blocked • View Once</p>
+          </div>
+        )}
+
+        {/* PASTED / SELECTED MEDIA PREVIEW MODAL */}
+        {pendingPasteMedia && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Send media"
+            onClick={() => setPendingPasteMedia(null)}
             className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4"
           >
             <div
@@ -1473,35 +1915,92 @@ export default function App() {
               <div className="flex items-center justify-between">
                 <div className="min-w-0">
                   <p className="m-0 text-sm font-semibold text-white truncate">
-                    {pendingPasteImage.fileName}
+                    {pendingPasteMedia.fileName}
                   </p>
                   <p className="m-0 text-[11px] text-[#8E9BA3] tabular-nums">
-                    {pendingPasteImage.fileSize}
+                    {pendingPasteMedia.fileSize}
                   </p>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setPendingPasteImage(null)}
-                  aria-label="Cancel pasted image"
+                  onClick={() => setPendingPasteMedia(null)}
+                  aria-label="Cancel media"
                   className="w-9 h-9 rounded-full bg-white/[0.08] hover:bg-white/[0.15] text-white flex items-center justify-center cursor-pointer shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="w-full max-h-[50vh] rounded-2xl bg-black/30 overflow-hidden flex items-center justify-center">
-                <img
-                  src={pendingPasteImage.url}
-                  alt={pendingPasteImage.fileName}
-                  className="max-w-full max-h-[50vh] object-contain"
-                />
-              </div>
+              {pendingPasteMedia.items.length > 1 ? (
+                <div className="grid grid-cols-2 gap-1 w-full max-h-[45vh] overflow-hidden rounded-2xl bg-black/30 p-1">
+                  {pendingPasteMedia.items.slice(0, 4).map((item, i) => {
+                    const overflow = Math.max(0, pendingPasteMedia.items.length - 4);
+                    const isOverflow = i === 3 && overflow > 0;
+                    return (
+                      <div key={i} className="relative aspect-square rounded-xl overflow-hidden">
+                        <img
+                          src={item.thumbUrl || item.url}
+                          alt={item.fileName || 'Media'}
+                          className={`w-full h-full object-cover ${
+                            isOverflow ? 'blur-[4px] brightness-75' : ''
+                          }`}
+                        />
+                        {item.kind === 'video' && !isOverflow && (
+                          <span className="absolute left-1.5 bottom-1 text-[11px] font-semibold text-white drop-shadow">
+                            {item.duration || '0:00'}
+                          </span>
+                        )}
+                        {isOverflow && (
+                          <span className="absolute inset-0 bg-black/45 flex items-center justify-center text-xl font-bold text-white">
+                            +{overflow}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : pendingPasteMedia.items[0]?.kind === 'video' ? (
+                <div className="w-full max-h-[50vh] rounded-2xl bg-black/30 overflow-hidden flex items-center justify-center">
+                  <video
+                    src={pendingPasteMedia.items[0].url}
+                    poster={pendingPasteMedia.items[0].thumbUrl}
+                    controls
+                    playsInline
+                    className="max-w-full max-h-[50vh]"
+                  />
+                </div>
+              ) : (
+                <div className="w-full max-h-[50vh] rounded-2xl bg-black/30 overflow-hidden flex items-center justify-center">
+                  <img
+                    src={pendingPasteMedia.items[0]?.url}
+                    alt={pendingPasteMedia.fileName}
+                    className="max-w-full max-h-[50vh] object-contain"
+                  />
+                </div>
+              )}
+
+              {pendingPasteMedia.items.length === 1 &&
+                pendingPasteMedia.items[0]?.kind === 'image' && (
+                  <label className="flex items-center gap-2 text-xs text-white/85 cursor-pointer select-none px-1">
+                    <input
+                      type="checkbox"
+                      checked={pendingPasteMedia.viewOnce}
+                      onChange={(e) =>
+                        setPendingPasteMedia((prev) =>
+                          prev ? { ...prev, viewOnce: e.target.checked } : null
+                        )
+                      }
+                      className="accent-[#2A7FFF]"
+                    />
+                    <span>👁 View once</span>
+                  </label>
+                )}
 
               <input
                 type="text"
-                value={pendingPasteImage.caption}
+                value={pendingPasteMedia.caption}
                 onChange={(e) =>
-                  setPendingPasteImage((prev) =>
+                  setPendingPasteMedia((prev) =>
                     prev ? { ...prev, caption: e.target.value } : null
                   )
                 }
@@ -1515,7 +2014,7 @@ export default function App() {
               <div className="flex items-center gap-2.5">
                 <button
                   type="button"
-                  onClick={() => setPendingPasteImage(null)}
+                  onClick={() => setPendingPasteMedia(null)}
                   className="flex-1 h-11 rounded-2xl bg-white/[0.08] hover:bg-white/[0.14] text-white text-sm font-semibold cursor-pointer transition"
                 >
                   Cancel

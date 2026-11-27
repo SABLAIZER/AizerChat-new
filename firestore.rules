@@ -114,17 +114,22 @@ service cloud.firestore {
     function isValidMessage(data) {
       return data.keys().hasAll(['senderId', 'type', 'mode', 'createdAtMs'])
         && data.keys().hasOnly([
-          'senderId', 'senderName', 'type', 'text', 'image', 'audio', 'audioDuration', 'duration',
+          'senderId', 'senderName', 'type', 'text', 'image', 'video', 'thumb', 'mediaItems',
+          'audio', 'audioDuration', 'duration',
           'fileData', 'fileName', 'fileSize', 'mode', 'time', 'date',
-          'delivered', 'read', 'opened', 'forwarded', 'edited', 'editedAt', 'replyTo', 'replyText', 'reactions',
+          'delivered', 'read', 'opened', 'forwarded', 'edited', 'editedAt',
+          'replyTo', 'replyText', 'replySenderName', 'replyMediaType', 'replyThumb', 'reactions',
           'createdAt', 'createdAtMs'
         ])
         && data.senderId is string && data.senderId.size() >= 1 && data.senderId.size() <= 128
         && (!('senderName' in data) || (data.senderName is string && data.senderName.size() <= 80))
-        && data.type in ['text', 'image', 'audio', 'file', 'viewOnce', 'viewonce']
+        && data.type in ['text', 'image', 'video', 'mediaGroup', 'audio', 'file', 'viewOnce', 'viewonce']
         && data.mode in ['data', 'text']
         && (!('text' in data) || (data.text is string && data.text.size() <= 4000))
         && (!('image' in data) || (data.image is string && data.image.size() <= 950000))
+        && (!('video' in data) || (data.video is string && data.video.size() <= 950000))
+        && (!('thumb' in data) || (data.thumb is string && data.thumb.size() <= 300000))
+        && (!('mediaItems' in data) || (data.mediaItems is list && data.mediaItems.size() >= 1 && data.mediaItems.size() <= 12 && data.mediaItems[0] is map))
         && (!('audio' in data) || (data.audio is string && data.audio.size() <= 950000))
         && (!('audioDuration' in data) || data.audioDuration is number)
         && (!('duration' in data) || (data.duration is string && data.duration.size() <= 32))
@@ -141,6 +146,9 @@ service cloud.firestore {
         && (!('editedAt' in data) || (data.editedAt is string && data.editedAt.size() <= 32))
         && (!('replyTo' in data) || (data.replyTo is string && data.replyTo.size() <= 128) || data.replyTo is map)
         && (!('replyText' in data) || (data.replyText is string && data.replyText.size() <= 1000))
+        && (!('replySenderName' in data) || (data.replySenderName is string && data.replySenderName.size() <= 80))
+        && (!('replyMediaType' in data) || data.replyMediaType in ['image', 'video'])
+        && (!('replyThumb' in data) || (data.replyThumb is string && data.replyThumb.size() <= 150000))
         && (!('reactions' in data) || data.reactions is map)
         && data.createdAtMs is number;
     }
