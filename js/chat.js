@@ -448,13 +448,15 @@ function loadMessages() {
 
         const mine = isSentByMe(msg);
         const wrapper = document.createElement("div");
+        const msgMode = msg.mode === "text" ? "text" : "data";
         const modeClass = mine
-            ? (msg.mode === "text" ? "textMessage" : "dataMessage")
+            ? (msgMode === "text" ? "textMessage" : "dataMessage")
             : "";
 
         wrapper.className = `message ${mine ? "sent" : "received"} ${modeClass}`;
         wrapper.dataset.index = index;
         wrapper.dataset.messageId = msg.id || "";
+        wrapper.dataset.mode = msgMode;
 
         const forwarded = createForwardedLabel(msg);
         const replyInside = createReplyInside(msg);
@@ -605,8 +607,12 @@ function restoreSelection() {
 // =========================================================
 async function persistMessageToChat(targetChatId, payload, recipientUid) {
     const now = Date.now();
+    const resolvedMode = payload.mode === "text" || payload.mode === "data"
+        ? payload.mode
+        : (isTextMode() ? "text" : "data");
     const docPayload = {
         ...payload,
+        mode: resolvedMode,
         senderId: currentUser.uid,
         senderName: currentUser.name,
         time: payload.time || formatTimeShort(now),
@@ -624,7 +630,7 @@ async function persistMessageToChat(targetChatId, payload, recipientUid) {
         lastMessage: getMessagePreview(docPayload),
         lastMessageTime: docPayload.time,
         lastMessageSenderId: currentUser.uid,
-        lastMessageMode: docPayload.mode || "data",
+        lastMessageMode: resolvedMode,
         lastMessageDelivered: isAdminChat,
         lastMessageRead: false,
         [`typingStatus.${currentUser.uid}`]: 0,

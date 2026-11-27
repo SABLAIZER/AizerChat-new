@@ -284,8 +284,6 @@ body.light-mode.dataMode .message.received{
 
     box-shadow:
         0 3px 12px rgba(19,78,158,.30);
-
-    transition:background .2s ease, box-shadow .2s ease;
 }
 
 /* =========================================
@@ -658,17 +656,17 @@ body.dataMode #sendBtn{
 
 
 /* =========================================
-   TEXT MODE (MY BUBBLES GREEN #005C4B)
+   PER-MESSAGE BUBBLE COLORS (NEVER RECOLOR ON MODE TOGGLE)
+   TEXT MESSAGE = GREEN #005C4B FOREVER
+   DATA MESSAGE = DARK BLUE #134E9E FOREVER
 ========================================= */
 
-body.textMode .sent,
-body.textMode .message.sent,
-body.textMode .message.sent.dataMessage,
+.message.sent.textMessage,
+body.light-mode .message.sent.textMessage,
 body.textMode .message.sent.textMessage,
-body.light-mode.textMode .sent,
-body.light-mode.textMode .message.sent,
-body.light-mode.textMode .message.sent.dataMessage,
-body.light-mode.textMode .message.sent.textMessage{
+body.dataMode .message.sent.textMessage,
+body.light-mode.textMode .message.sent.textMessage,
+body.light-mode.dataMode .message.sent.textMessage{
 
     background:#005C4B;
 
@@ -677,19 +675,12 @@ body.light-mode.textMode .message.sent.textMessage{
     box-shadow:0 3px 12px rgba(0,92,75,.30);
 }
 
-
-/* =========================================
-   DATA MODE (MY BUBBLES DARK BLUE #134E9E)
-========================================= */
-
-body.dataMode .sent,
-body.dataMode .message.sent,
+.message.sent.dataMessage,
+body.light-mode .message.sent.dataMessage,
+body.textMode .message.sent.dataMessage,
 body.dataMode .message.sent.dataMessage,
-body.dataMode .message.sent.textMessage,
-body.light-mode.dataMode .sent,
-body.light-mode.dataMode .message.sent,
-body.light-mode.dataMode .message.sent.dataMessage,
-body.light-mode.dataMode .message.sent.textMessage{
+body.light-mode.textMode .message.sent.dataMessage,
+body.light-mode.dataMode .message.sent.dataMessage{
 
     background:#134E9E;
 
@@ -2470,7 +2461,7 @@ body.light-mode .chatSearchBar button {
 }
 
 /* =========================================================
-   MODE-REACTIVE MY BUBBLES (TEXT #005C4B / DATA #134E9E)
+   PER-MESSAGE SENT BUBBLES (TEXT #005C4B / DATA #134E9E)
    & INCOMING BUBBLES (ALWAYS #2A7FFF)
    ========================================================= */
 .message.received,
@@ -2485,23 +2476,23 @@ body.light-mode.dataMode .message.received {
     box-shadow:0 3px 12px rgba(42,127,255,.26);
 }
 
-body.textMode .message.sent,
-body.textMode .message.sent.dataMessage,
+.message.sent.textMessage,
 body.textMode .message.sent.textMessage,
-body.light-mode.textMode .message.sent,
-body.light-mode.textMode .message.sent.dataMessage,
-body.light-mode.textMode .message.sent.textMessage {
+body.dataMode .message.sent.textMessage,
+body.light-mode .message.sent.textMessage,
+body.light-mode.textMode .message.sent.textMessage,
+body.light-mode.dataMode .message.sent.textMessage {
     background:#005C4B;
     color:#FFFFFF;
     box-shadow:0 3px 12px rgba(0,92,75,.30);
 }
 
-body.dataMode .message.sent,
+.message.sent.dataMessage,
+body.textMode .message.sent.dataMessage,
 body.dataMode .message.sent.dataMessage,
-body.dataMode .message.sent.textMessage,
-body.light-mode.dataMode .message.sent,
-body.light-mode.dataMode .message.sent.dataMessage,
-body.light-mode.dataMode .message.sent.textMessage {
+body.light-mode .message.sent.dataMessage,
+body.light-mode.textMode .message.sent.dataMessage,
+body.light-mode.dataMode .message.sent.dataMessage {
     background:#134E9E;
     color:#FFFFFF;
     box-shadow:0 3px 12px rgba(19,78,158,.32);
