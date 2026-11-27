@@ -207,7 +207,7 @@ function isSentByMe(msg) {
     return msg && currentUser && msg.senderId === currentUser.uid;
 }
 
-function createMessageMeta(msg) {
+function createMessageMeta(msg, inline = false) {
     const mine = isSentByMe(msg);
     let ticksHtml = "";
     if (mine) {
@@ -219,12 +219,9 @@ function createMessageMeta(msg) {
             ticksHtml = `<span class="messageTicks" title="Sent" aria-label="Sent"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.8"/></svg></span>`;
         }
     }
-    return `
-        <div class="messageMeta">
-            <span class="messageTime">${escapeHTML(msg.time || "")}</span>
-            ${ticksHtml}
-        </div>
-    `;
+    const tag = inline ? "span" : "div";
+    const cls = inline ? "messageMeta messageMetaInline" : "messageMeta";
+    return `<${tag} class="${cls}"><span class="messageTime">${escapeHTML(msg.time || "")}</span>${ticksHtml}</${tag}>`;
 }
 
 function createReplyInside(msg) {
@@ -247,7 +244,7 @@ function createEditedLabel(msg) {
     return `<span class="editedLabel">edited</span>`;
 }
 
-const reactionOptions = ["❤️", "😂", "😮", "😢", "😡", "👍"];
+const reactionOptions = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
 
 function createReactionDisplay(msg) {
     if (!msg.reactions || Object.keys(msg.reactions).length === 0) return "";
@@ -567,12 +564,8 @@ function loadMessages() {
         wrapper.innerHTML = `
             ${forwarded}
             ${replyInside}
-            <div class="messageText">
-                ${escapeHTML(msg.text || "")}
-                ${createEditedLabel(msg)}
-            </div>
+            <div class="messageBodyInline"><span class="messageText">${escapeHTML(msg.text || "")}${createEditedLabel(msg)}</span>${createMessageMeta(msg, true)}</div>
             ${createReactionDisplay(msg)}
-            ${createMessageMeta(msg)}
         `;
 
         messagesEl.appendChild(wrapper);
@@ -870,20 +863,36 @@ async function toggleReaction(index, reaction) {
 
 function openReactionPicker(index) {
     closeReactionPicker();
+    closeMessageMenu();
+    const msg = chatHistory[index];
+    const myUid = currentUser?.uid || "";
+    const msgReactions = msg?.reactions || {};
+
     const picker = document.createElement("div");
     picker.id = "reactionPicker";
     picker.className = "reactionPicker";
-    picker.innerHTML = reactionOptions
-        .map((r) => `<button class="reactionOption" data-reaction="${r}" type="button">${r}</button>`)
-        .join("");
+    picker.innerHTML =
+        reactionOptions
+            .map((r) => {
+                const isMine = Array.isArray(msgReactions[r]) && msgReactions[r].includes(myUid);
+                return `<button class="reactionOption${isMine ? " active" : ""}" data-reaction="${r}" type="button" aria-label="React ${r}">${r}</button>`;
+            })
+            .join("") +
+        `<button class="reactionMoreBtn" type="button" aria-label="More message actions" title="More">⋯</button>`;
 
     document.body.appendChild(picker);
 
     const msgEl = document.querySelector(`.message[data-index="${index}"]`);
     if (msgEl) {
         const rect = msgEl.getBoundingClientRect();
-        picker.style.top = Math.max(10, rect.top - 55) + "px";
-        picker.style.left = Math.max(10, Math.min(window.innerWidth - 250, rect.left)) + "px";
+        const pickerRect = picker.getBoundingClientRect();
+        const isSent = msgEl.classList.contains("sent");
+        const desiredTop = rect.top - pickerRect.height - 6;
+        const clampedTop = desiredTop >= 8 ? desiredTop : Math.min(window.innerHeight - pickerRect.height - 8, rect.bottom + 6);
+        const rawLeft = isSent ? rect.right - pickerRect.width : rect.left;
+        const clampedLeft = Math.max(8, Math.min(window.innerWidth - pickerRect.width - 8, rawLeft));
+        picker.style.top = `${clampedTop}px`;
+        picker.style.left = `${clampedLeft}px`;
     }
 
     picker.querySelectorAll(".reactionOption").forEach((btn) => {
@@ -894,12 +903,32 @@ function openReactionPicker(index) {
         });
     });
 
+    const moreBtn = picker.querySelector(".reactionMoreBtn");
+    if (moreBtn) {
+        moreBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            closeReactionPicker();
+            openMessageActions(index);
+        });
+    }
+
+    if (window._reactionDismissHandler) {
+        document.removeEventListener("pointerdown", window._reactionDismissHandler);
+    }
+    window._reactionDismissHandler = (e) => {
+        if (e.target.closest("#reactionPicker")) return;
+        closeReactionPicker();
+    };
     setTimeout(() => {
-        document.addEventListener("click", closeReactionPicker, { once: true });
-    }, 20);
+        document.addEventListener("pointerdown", window._reactionDismissHandler);
+    }, 0);
 }
 
 function closeReactionPicker() {
+    if (window._reactionDismissHandler) {
+        document.removeEventListener("pointerdown", window._reactionDismissHandler);
+        window._reactionDismissHandler = null;
+    }
     const picker = document.getElementById("reactionPicker");
     if (picker) picker.remove();
 }
@@ -1036,12 +1065,20 @@ let gestureDragging = false;
 let gestureLongPressTimer = null;
 const SWIPE_TRIGGER = 42;
 const MAX_SWIPE = 78;
-const LONG_PRESS_TIME = 550;
+const LONG_PRESS_TIME = 450;
 
 if (messagesEl) {
+    messagesEl.addEventListener("contextmenu", (e) => {
+        const message = e.target.closest(".message");
+        if (!message) return;
+        e.preventDefault();
+        openReactionPicker(Number(message.dataset.index));
+    });
+
     messagesEl.addEventListener("pointerdown", (e) => {
         const message = e.target.closest(".message");
         if (!message || selectedMessages.size > 0) return;
+        if (e.target.closest("button, a")) return;
         gestureMessage = message;
         gestureStartX = e.clientX;
         gestureStartY = e.clientY;
@@ -1050,7 +1087,7 @@ if (messagesEl) {
         clearTimeout(gestureLongPressTimer);
         gestureLongPressTimer = setTimeout(() => {
             if (gestureMessage && !gestureDragging) {
-                openMessageActions(Number(gestureMessage.dataset.index));
+                openReactionPicker(Number(gestureMessage.dataset.index));
                 gestureMessage.style.transform = "translateX(0)";
                 gestureMessage = null;
             }

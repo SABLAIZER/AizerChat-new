@@ -34,6 +34,11 @@ interface ReplyQuote {
   text: string;
 }
 
+interface ReactionEntry {
+  count: number;
+  byMe: boolean;
+}
+
 interface ChatMessage {
   id: string;
   sender: MessageSender;
@@ -44,7 +49,10 @@ interface ChatMessage {
   replyTo?: ReplyQuote;
   imageUrl?: string;
   fileName?: string;
+  reactions?: Record<string, ReactionEntry>;
 }
+
+const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏'] as const;
 
 const INITIAL_MESSAGES: ChatMessage[] = [
   {
@@ -107,7 +115,7 @@ function DoubleTickIcon({ read }: { read?: boolean }) {
       viewBox="0 0 16 11"
       fill="none"
       aria-label={read ? 'Seen' : 'Delivered'}
-      className={`shrink-0 ${read ? 'text-[#53BDEB]' : 'text-white/70'}`}
+      className="shrink-0 text-white"
     >
       <path
         d="M11.071 1.429L4.786 8.357L1.929 5.5"
@@ -148,6 +156,7 @@ export default function App() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [backNotice, setBackNotice] = useState(false);
+  const [reactionPickerMsgId, setReactionPickerMsgId] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -156,6 +165,9 @@ export default function App() {
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messageRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const reactionPickerRef = useRef<HTMLDivElement | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const pressStartRef = useRef<{ x: number; y: number } | null>(null);
 
   // Sync Text/Data send mode controlled from Home Page via localStorage
   useEffect(() => {
@@ -181,9 +193,9 @@ export default function App() {
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }, [draft]);
 
-  // Close header call dropdown & attachment menu on outside click
+  // Close header call dropdown, attachment menu & reaction picker on outside click / Escape
   useEffect(() => {
-    const handlePointerDown = (event: MouseEvent) => {
+    const handlePointerDown = (event: MouseEvent | TouchEvent) => {
       const target = event.target as Node;
       if (callDropdownRef.current && !callDropdownRef.current.contains(target)) {
         setCallMenuOpen(false);
@@ -191,9 +203,25 @@ export default function App() {
       if (attachMenuRef.current && !attachMenuRef.current.contains(target)) {
         setAttachOpen(false);
       }
+      if (reactionPickerRef.current && !reactionPickerRef.current.contains(target)) {
+        setReactionPickerMsgId(null);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setReactionPickerMsgId(null);
+        setCallMenuOpen(false);
+        setAttachOpen(false);
+      }
     };
     document.addEventListener('mousedown', handlePointerDown);
-    return () => document.removeEventListener('mousedown', handlePointerDown);
+    document.addEventListener('touchstart', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('touchstart', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, []);
 
   // Active call timer
@@ -337,6 +365,59 @@ export default function App() {
   const scrollToMessage = (id: string) => {
     const el = messageRefs.current[id];
     el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+
+  const toggleReaction = (messageId: string, emoji: string) => {
+    setMessages((prev) =>
+      prev.map((msg) => {
+        if (msg.id !== messageId) return msg;
+        const current = { ...(msg.reactions || {}) };
+        const existing = current[emoji];
+        if (existing?.byMe) {
+          if (existing.count <= 1) {
+            delete current[emoji];
+          } else {
+            current[emoji] = { count: existing.count - 1, byMe: false };
+          }
+        } else {
+          current[emoji] = {
+            count: (existing?.count || 0) + 1,
+            byMe: true,
+          };
+        }
+        return { ...msg, reactions: current };
+      })
+    );
+    setReactionPickerMsgId(null);
+  };
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    pressStartRef.current = null;
+  };
+
+  const handleBubblePointerDown = (e: React.PointerEvent<HTMLDivElement>, messageId: string) => {
+    if (e.button === 2) return;
+    if ((e.target as HTMLElement).closest('button')) return;
+    clearLongPress();
+    pressStartRef.current = { x: e.clientX, y: e.clientY };
+    longPressTimerRef.current = window.setTimeout(() => {
+      setReactionPickerMsgId(messageId);
+      pressStartRef.current = null;
+      longPressTimerRef.current = null;
+    }, 450);
+  };
+
+  const handleBubblePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!pressStartRef.current) return;
+    const dx = Math.abs(e.clientX - pressStartRef.current.x);
+    const dy = Math.abs(e.clientY - pressStartRef.current.y);
+    if (dx > 8 || dy > 8) {
+      clearLongPress();
+    }
   };
 
   const formattedTimer = `${String(Math.floor(callSeconds / 60)).padStart(2, '0')}:${String(
@@ -517,7 +598,13 @@ export default function App() {
         )}
 
         {/* SCROLLABLE MESSAGES AREA */}
-        <main className="flex-1 overflow-y-auto no-scrollbar p-[15px] flex flex-col gap-[7px] bg-[#0C1317]">
+        <main
+          className="flex-1 overflow-y-auto no-scrollbar p-[15px] flex flex-col gap-[4px] bg-[#0C1317] bg-cover bg-center"
+          style={{
+            backgroundImage:
+              'radial-gradient(circle at 20% 20%, rgba(42,127,255,0.06), transparent 45%), radial-gradient(circle at 80% 75%, rgba(0,92,75,0.07), transparent 50%)',
+          }}
+        >
           <div className="self-center my-2 text-[11px] font-medium text-[#8E9BA3]">Today</div>
 
           {messages.map((msg) => {
@@ -526,10 +613,13 @@ export default function App() {
             const isSearchMatch = searchMatches.includes(msg.id);
 
             const bubbleColorClasses = !isMe
-              ? 'self-start bg-[#2A7FFF] text-white rounded-bl-[4px] shadow-[0_3px_12px_rgba(42,127,255,0.26)]'
+              ? 'bg-[#2A7FFF] text-white rounded-bl-[4px] ml-[5px] shadow-[0_3px_12px_rgba(42,127,255,0.26)]'
               : msg.mode === 'text'
-              ? 'self-end bg-[#005C4B] text-white rounded-br-[4px] shadow-[0_3px_12px_rgba(0,92,75,0.30)]'
-              : 'self-end bg-[#134E9E] text-white rounded-br-[4px] shadow-[0_3px_12px_rgba(19,78,158,0.32)]';
+              ? 'bg-[#005C4B] text-white rounded-br-[4px] mr-[5px] shadow-[0_3px_12px_rgba(0,92,75,0.30)]'
+              : 'bg-[#134E9E] text-white rounded-br-[4px] mr-[5px] shadow-[0_3px_12px_rgba(19,78,158,0.32)]';
+
+            const tailColor = !isMe ? '#2A7FFF' : msg.mode === 'text' ? '#005C4B' : '#134E9E';
+            const hasMediaAttachment = Boolean(msg.imageUrl || msg.fileName);
 
             return (
               <div
@@ -551,7 +641,15 @@ export default function App() {
                 )}
 
                 <div
-                  className={`max-w-[76%] px-[11px] py-[7px] rounded-[12px] text-[14px] leading-[1.35] break-words transition-transform duration-150 ${bubbleColorClasses} ${
+                  onPointerDown={(e) => handleBubblePointerDown(e, msg.id)}
+                  onPointerMove={handleBubblePointerMove}
+                  onPointerUp={clearLongPress}
+                  onPointerCancel={clearLongPress}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setReactionPickerMsgId(msg.id);
+                  }}
+                  className={`relative w-fit max-w-[75%] px-[8px] py-[6px] rounded-[18px] text-[14px] leading-[1.35] break-words select-none transition-transform duration-150 ${bubbleColorClasses} ${
                     isActiveMatch
                       ? 'ring-2 ring-white scale-[1.01]'
                       : isSearchMatch
@@ -559,11 +657,58 @@ export default function App() {
                       : ''
                   }`}
                 >
+                  {/* Corner emoji reaction picker triggered on long-press */}
+                  {reactionPickerMsgId === msg.id && (
+                    <div
+                      ref={reactionPickerRef}
+                      role="toolbar"
+                      aria-label="Emoji reactions"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      className={`absolute -top-[42px] ${
+                        isMe ? 'right-0' : 'left-0'
+                      } z-30 flex items-center gap-0.5 px-1.5 py-1 rounded-full bg-[#141C23]/95 border border-white/15 shadow-[0_10px_28px_rgba(0,0,0,0.45)] backdrop-blur-md`}
+                    >
+                      {REACTION_EMOJIS.map((emoji) => {
+                        const isSelected = Boolean(msg.reactions?.[emoji]?.byMe);
+                        return (
+                          <button
+                            key={emoji}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleReaction(msg.id, emoji);
+                            }}
+                            aria-label={`React with ${emoji}`}
+                            className={`w-[30px] h-[30px] rounded-full text-[17px] flex items-center justify-center transition-transform hover:scale-115 active:scale-125 cursor-pointer ${
+                              isSelected ? 'bg-[#2A7FFF]/35' : 'hover:bg-white/10'
+                            }`}
+                          >
+                            {emoji}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Small corner tail */}
+                  <span
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute bottom-0 w-[9px] h-[11px] ${
+                      isMe ? '-right-[5px]' : '-left-[5px]'
+                    }`}
+                    style={{
+                      backgroundColor: tailColor,
+                      clipPath: isMe
+                        ? 'polygon(0 0, 0 100%, 100% 100%)'
+                        : 'polygon(100% 0, 100% 100%, 0 100%)',
+                    }}
+                  />
+
                   {msg.replyTo && (
                     <button
                       type="button"
                       onClick={() => scrollToMessage(msg.replyTo!.id)}
-                      className="w-full text-left flex flex-col gap-0.5 px-2 py-1 mb-1.5 rounded-[7px] bg-black/20 border border-white/15 cursor-pointer"
+                      className="w-full text-left flex flex-col gap-0.5 px-2 py-1 mb-1 rounded-[10px] bg-black/20 border border-white/15 cursor-pointer"
                     >
                       <span className="text-[10px] font-semibold text-white">
                         {msg.replyTo.senderName}
@@ -576,25 +721,58 @@ export default function App() {
                     <img
                       src={msg.imageUrl}
                       alt={msg.text}
-                      className="block max-w-[220px] w-full rounded-[10px] mb-1.5 object-cover"
+                      className="block max-w-[220px] w-full rounded-[12px] mb-1 object-cover"
                     />
                   )}
 
                   {msg.fileName && (
-                    <div className="flex items-center gap-2 py-1">
+                    <div className="flex items-center gap-2 py-0.5">
                       <FileText className="w-4 h-4 shrink-0 text-white" />
                       <span className="text-[13px] font-medium truncate">{msg.fileName}</span>
                     </div>
                   )}
 
-                  {!msg.fileName && <p className="m-0 whitespace-pre-wrap">{msg.text}</p>}
+                  {hasMediaAttachment ? (
+                    <div className="mt-[2px] flex items-center justify-end gap-[3px] leading-none">
+                      <span className="inline-flex items-center text-[10px] leading-none text-white/70 tabular-nums whitespace-nowrap">
+                        {msg.timestamp}
+                      </span>
+                      {isMe && <DoubleTickIcon read={msg.read} />}
+                    </div>
+                  ) : (
+                    <div>
+                      <span className="whitespace-pre-wrap">{msg.text}</span>
+                      <span className="inline-flex items-center gap-[3px] ml-[4px] align-middle leading-none whitespace-nowrap">
+                        <span className="inline-flex items-center text-[10px] leading-none text-white/70 tabular-nums">
+                          {msg.timestamp}
+                        </span>
+                        {isMe && <DoubleTickIcon read={msg.read} />}
+                      </span>
+                    </div>
+                  )}
 
-                  <div className="mt-[2px] flex items-center justify-end gap-[3px] leading-none">
-                    <span className="text-[10px] leading-none text-white/60 tabular-nums">
-                      {msg.timestamp}
-                    </span>
-                    {isMe && <DoubleTickIcon read={msg.read} />}
-                  </div>
+                  {msg.reactions && Object.keys(msg.reactions).length > 0 && (
+                    <div className="mt-1 flex flex-wrap gap-1">
+                      {Object.entries(msg.reactions).map(([emoji, info]) => (
+                        <button
+                          key={emoji}
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            toggleReaction(msg.id, emoji);
+                          }}
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[12px] leading-none border cursor-pointer transition ${
+                            info.byMe
+                              ? 'bg-black/30 border-white/40 text-white'
+                              : 'bg-black/20 border-white/20 text-white/95'
+                          }`}
+                        >
+                          <span>{emoji}</span>
+                          {info.count > 1 && <span className="text-[10px] tabular-nums">{info.count}</span>}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 {!isMe && (

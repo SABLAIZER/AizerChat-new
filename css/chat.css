@@ -282,9 +282,11 @@ body.embedded-chat .chatBackBtn{
 
     flex-direction:column;
 
-    gap:7px;
+    gap:4px;
 
-    background:var(--bg);
+    background:var(--chat-wallpaper, radial-gradient(circle at 20% 20%, rgba(42,127,255,0.06), transparent 45%), radial-gradient(circle at 80% 75%, rgba(0,92,75,0.07), transparent 50%), var(--bg));
+    background-size:cover;
+    background-position:center;
 
     scrollbar-width:none;
 }
@@ -326,11 +328,15 @@ body.embedded-chat .chatBackBtn{
 
 .message{
 
-    max-width:76%;
+    position:relative;
 
-    padding:7px 11px;
+    width:fit-content;
 
-    border-radius:12px;
+    max-width:75%;
+
+    padding:6px 8px;
+
+    border-radius:18px;
 
     font-size:14px;
 
@@ -352,6 +358,8 @@ body.light-mode.dataMode .message.received{
 
     align-self:flex-start;
 
+    margin-left:5px;
+
     background:#2A7FFF;
 
     color:#FFFFFF;
@@ -363,11 +371,25 @@ body.light-mode.dataMode .message.received{
     box-shadow:0 3px 12px rgba(42,127,255,.26);
 }
 
+.message.received::after{
+    content:"";
+    position:absolute;
+    bottom:0;
+    left:-5px;
+    width:9px;
+    height:11px;
+    background:#2A7FFF;
+    clip-path:polygon(100% 0, 100% 100%, 0 100%);
+    pointer-events:none;
+}
+
 
 .sent,
 .message.sent{
 
     align-self:flex-end;
+
+    margin-right:5px;
 
     background:#134E9E;
 
@@ -379,6 +401,27 @@ body.light-mode.dataMode .message.received{
 
     box-shadow:
         0 3px 12px rgba(19,78,158,.30);
+}
+
+.message.sent::after{
+    content:"";
+    position:absolute;
+    bottom:0;
+    right:-5px;
+    width:9px;
+    height:11px;
+    background:inherit;
+    clip-path:polygon(0 0, 0 100%, 100% 100%);
+    pointer-events:none;
+}
+
+.messageBodyInline{
+    display:block;
+}
+
+.messageText{
+    display:inline;
+    white-space:pre-wrap;
 }
 
 /* =========================================
@@ -395,7 +438,7 @@ body.light-mode.dataMode .message.received{
 
     gap:3px;
 
-    margin-top:2px;
+    margin-top:3px;
 
     font-size:10px;
     line-height:1;
@@ -403,12 +446,34 @@ body.light-mode.dataMode .message.received{
     opacity:1;
 }
 
+.messageMeta.messageMetaInline{
+
+    display:inline-flex;
+
+    justify-content:flex-end;
+
+    align-items:center;
+
+    gap:3px;
+
+    margin-top:0;
+
+    margin-left:4px;
+
+    vertical-align:middle;
+
+    white-space:nowrap;
+}
+
 
 .messageTime{
 
+    display:inline-flex;
+    align-items:center;
     font-size:10px;
     line-height:1;
-    color:rgba(255,255,255,.60);
+    color:rgba(255,255,255,.70);
+    white-space:nowrap;
 }
 
 
@@ -416,6 +481,7 @@ body.light-mode.dataMode .message.received{
 
     width:11px;
     height:11px;
+    flex-shrink:0;
 
     display:inline-flex;
     align-items:center;
@@ -424,7 +490,7 @@ body.light-mode.dataMode .message.received{
     font-size:11px;
     line-height:1;
 
-    color:rgba(255,255,255,.68);
+    color:#FFFFFF;
 }
 
 .messageTicks svg{
@@ -437,7 +503,7 @@ body.light-mode.dataMode .message.received{
 
 .messageTicks.read{
 
-    color:#53BDEB;
+    color:#FFFFFF;
 }
 
 
@@ -2041,6 +2107,7 @@ body.light-mode .forwardContact {
     touch-action: pan-y;
     user-select: none;
     -webkit-user-select: none;
+    -webkit-touch-callout: none;
     will-change: transform;
 }
 
@@ -2245,35 +2312,35 @@ body.light-mode .forwardContact {
 
     display: flex;
     align-items: center;
-    gap: 3px;
+    gap: 2px;
 
-    padding: 6px 8px;
+    padding: 4px 6px;
 
-    background: rgba(20, 20, 20, 0.92);
+    background: rgba(20, 28, 35, 0.96);
 
     border: 1px solid rgba(255, 255, 255, 0.14);
 
-    border-radius: 24px;
+    border-radius: 20px;
 
     box-shadow:
-        0 12px 35px rgba(0, 0, 0, 0.42);
+        0 10px 28px rgba(0, 0, 0, 0.45);
 
     backdrop-filter: blur(20px);
     -webkit-backdrop-filter: blur(20px);
 
     animation:
         reactionPickerIn
-        0.18s ease;
+        0.16s ease;
 }
 
 .reactionOption {
     border: none;
     background: transparent;
 
-    font-size: 23px;
+    font-size: 17px;
 
-    width: 39px;
-    height: 39px;
+    width: 30px;
+    height: 30px;
 
     padding: 0;
 
@@ -2286,16 +2353,42 @@ body.light-mode .forwardContact {
     justify-content: center;
 
     transition:
-        transform 0.15s ease,
-        background 0.15s ease;
+        transform 0.14s ease,
+        background 0.14s ease;
 }
 
 .reactionOption:hover {
-    background: rgba(255, 255, 255, 0.10);
+    background: rgba(255, 255, 255, 0.12);
+    transform: scale(1.12);
+}
+
+.reactionOption.active {
+    background: rgba(42, 127, 255, 0.28);
 }
 
 .reactionOption:active {
-    transform: scale(1.35);
+    transform: scale(1.25);
+}
+
+.reactionMoreBtn {
+    border: none;
+    background: transparent;
+    width: 26px;
+    height: 30px;
+    padding: 0;
+    border-radius: 50%;
+    color: var(--sub);
+    font-size: 14px;
+    line-height: 1;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.reactionMoreBtn:hover {
+    background: rgba(255, 255, 255, 0.10);
+    color: var(--text);
 }
 
 
@@ -2920,7 +3013,9 @@ body.textMode .smsQuotaBar {
 }
 
 body.light-mode #messages {
-    background:#F5F7FB;
+    background:var(--chat-wallpaper, #F5F7FB);
+    background-size:cover;
+    background-position:center;
 }
 
 body.light-mode .chatSearchBar input {
