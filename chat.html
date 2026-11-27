@@ -72,7 +72,10 @@
         </div>
 
         <!-- MESSAGES -->
-        <main id="messages"></main>
+        <div class="chatMessagesStage">
+            <div id="chatWallpaperBg" class="chatWallpaperBg" aria-hidden="true"></div>
+            <main id="messages"></main>
+        </div>
 
         <!-- TYPING INDICATOR -->
         <div id="typingIndicator" class="typingIndicator">
@@ -86,11 +89,13 @@
         <div id="attachMenu" class="attachMenu">
             <button id="galleryBtn" type="button">🖼️ Gallery</button>
             <button id="fileBtn" type="button">📄 File</button>
+            <button id="wallpaperBtn" type="button">🎨 Wallpaper</button>
         </div>
 
         <input type="file" id="galleryInput" accept="image/*" hidden>
         <input type="file" id="fileInput" hidden>
         <input type="file" id="cameraInput" accept="image/*" capture="environment" hidden>
+        <input type="file" id="wallpaperGalleryInput" accept="image/*" hidden>
 
         <!-- REPLY PREVIEW -->
         <div id="replyPreview" class="replyPreview">
@@ -224,6 +229,21 @@
             ☎
             <span>End</span>
         </button>
+    </div>
+</div>
+
+<!-- WALLPAPER PICKER MODAL -->
+<div id="wallpaperModal" class="wallpaperModalBackdrop" aria-hidden="true">
+    <div class="wallpaperSheet" role="dialog" aria-modal="true" aria-label="Chat Wallpaper">
+        <div class="wallpaperSheetHeader">
+            <strong>Chat Wallpaper</strong>
+            <button id="closeWallpaperModal" class="wallpaperCloseBtn" type="button" aria-label="Close">✕</button>
+        </div>
+        <div id="wallpaperPresetGrid" class="wallpaperGrid"></div>
+        <div class="wallpaperActions">
+            <button id="wallpaperGalleryBtn" class="wallpaperGalleryBtn" type="button">🖼️ Choose from Gallery</button>
+            <button id="wallpaperResetBtn" class="wallpaperResetBtn" type="button">Reset Default</button>
+        </div>
     </div>
 </div>
 

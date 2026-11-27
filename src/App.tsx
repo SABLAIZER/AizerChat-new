@@ -9,14 +9,17 @@ import {
   Camera,
   ChevronDown,
   ChevronUp,
+  Download,
   FileText,
   Image as ImageIcon,
   Mic,
   MicOff,
+  Palette,
   Paperclip,
   Phone,
   PhoneOff,
   Reply,
+  RotateCcw,
   Search,
   SendHorizontal,
   Square,
@@ -53,6 +56,155 @@ interface ChatMessage {
 }
 
 const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏'] as const;
+
+const DEFAULT_WALLPAPER_URL = '/assets/aistudio/image_e05992d2.png';
+const WALLPAPER_STORAGE_KEY = 'aizer_react_wallpaper';
+
+type WallpaperConfig =
+  | { type: 'preset'; id: string }
+  | { type: 'gallery'; dataUrl: string };
+
+interface WallpaperPreset {
+  id: string;
+  label: string;
+  isDefault?: boolean;
+  style: React.CSSProperties;
+  swatchStyle: React.CSSProperties;
+}
+
+const WALLPAPER_PRESETS: WallpaperPreset[] = [
+  {
+    id: 'default',
+    label: 'Aizer Doodle',
+    isDefault: true,
+    style: {
+      backgroundColor: '#0E2346',
+      backgroundImage: `url('${DEFAULT_WALLPAPER_URL}')`,
+      backgroundSize: 'cover',
+      backgroundPosition: 'center',
+      backgroundRepeat: 'no-repeat',
+    },
+    swatchStyle: {
+      backgroundColor: '#0E2346',
+      backgroundImage: `url('${DEFAULT_WALLPAPER_URL}')`,
+      backgroundSize: '130%',
+      backgroundPosition: 'center',
+      backgroundRepeat: 'no-repeat',
+    },
+  },
+  {
+    id: 'grid',
+    label: 'Midnight Grid',
+    style: {
+      backgroundColor: '#0B141A',
+      backgroundImage:
+        'linear-gradient(rgba(255,255,255,0.045) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.045) 1px, transparent 1px)',
+      backgroundSize: '24px 24px',
+    },
+    swatchStyle: {
+      backgroundColor: '#0B141A',
+      backgroundImage:
+        'linear-gradient(rgba(255,255,255,0.09) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.09) 1px, transparent 1px)',
+      backgroundSize: '14px 14px',
+    },
+  },
+  {
+    id: 'diamonds',
+    label: 'Soft Diamonds',
+    style: {
+      backgroundColor: '#0D1821',
+      backgroundImage:
+        'repeating-linear-gradient(45deg, rgba(255,255,255,0.04) 0px, rgba(255,255,255,0.04) 1px, transparent 1px, transparent 16px), repeating-linear-gradient(-45deg, rgba(255,255,255,0.04) 0px, rgba(255,255,255,0.04) 1px, transparent 1px, transparent 16px)',
+    },
+    swatchStyle: {
+      backgroundColor: '#0D1821',
+      backgroundImage:
+        'repeating-linear-gradient(45deg, rgba(255,255,255,0.09) 0px, rgba(255,255,255,0.09) 1px, transparent 1px, transparent 10px), repeating-linear-gradient(-45deg, rgba(255,255,255,0.09) 0px, rgba(255,255,255,0.09) 1px, transparent 1px, transparent 10px)',
+    },
+  },
+  {
+    id: 'dots',
+    label: 'Dot Matrix',
+    style: {
+      backgroundColor: '#0B131A',
+      backgroundImage: 'radial-gradient(rgba(255,255,255,0.085) 1.2px, transparent 1.2px)',
+      backgroundSize: '18px 18px',
+    },
+    swatchStyle: {
+      backgroundColor: '#0B131A',
+      backgroundImage: 'radial-gradient(rgba(255,255,255,0.18) 1.2px, transparent 1.2px)',
+      backgroundSize: '10px 10px',
+    },
+  },
+  {
+    id: 'rings',
+    label: 'Geo Waves',
+    style: {
+      backgroundColor: '#0F1A24',
+      backgroundImage:
+        'repeating-radial-gradient(circle at 0 0, rgba(42,127,255,0.06) 0, rgba(42,127,255,0.06) 1px, transparent 1px, transparent 22px)',
+    },
+    swatchStyle: {
+      backgroundColor: '#0F1A24',
+      backgroundImage:
+        'repeating-radial-gradient(circle at 0 0, rgba(42,127,255,0.16) 0, rgba(42,127,255,0.16) 1px, transparent 1px, transparent 12px)',
+    },
+  },
+  {
+    id: 'clean',
+    label: 'Clean Slate',
+    style: {
+      backgroundColor: '#0C1317',
+      backgroundImage: 'none',
+    },
+    swatchStyle: {
+      backgroundColor: '#111B21',
+      backgroundImage: 'none',
+    },
+  },
+];
+
+function readStoredWallpaper(): WallpaperConfig {
+  try {
+    const raw = localStorage.getItem(WALLPAPER_STORAGE_KEY);
+    if (!raw) return { type: 'preset', id: 'default' };
+    const parsed = JSON.parse(raw) as WallpaperConfig;
+    if (parsed && (parsed.type === 'preset' || parsed.type === 'gallery')) {
+      return parsed;
+    }
+  } catch {
+    // Fallback to default
+  }
+  return { type: 'preset', id: 'default' };
+}
+
+function compressWallpaperImage(file: File, maxDim = 1280, quality = 0.8): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Failed to read image'));
+    reader.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Failed to decode image'));
+      img.onload = () => {
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const w = Math.max(1, Math.round(img.width * scale));
+        const h = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(String(reader.result));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      img.src = String(reader.result);
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 const INITIAL_MESSAGES: ChatMessage[] = [
   {
@@ -157,6 +309,16 @@ export default function App() {
   const [isRecording, setIsRecording] = useState(false);
   const [backNotice, setBackNotice] = useState(false);
   const [reactionPickerMsgId, setReactionPickerMsgId] = useState<string | null>(null);
+  const [viewerImage, setViewerImage] = useState<ChatMessage | null>(null);
+  const [pendingPasteImage, setPendingPasteImage] = useState<{
+    url: string;
+    fileName: string;
+    fileSize: string;
+    caption: string;
+  } | null>(null);
+
+  const [wallpaper, setWallpaper] = useState<WallpaperConfig>(() => readStoredWallpaper());
+  const [wallpaperModalOpen, setWallpaperModalOpen] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -164,6 +326,7 @@ export default function App() {
   const attachMenuRef = useRef<HTMLDivElement | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const wallpaperGalleryInputRef = useRef<HTMLInputElement | null>(null);
   const messageRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const reactionPickerRef = useRef<HTMLDivElement | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
@@ -212,15 +375,36 @@ export default function App() {
         setReactionPickerMsgId(null);
         setCallMenuOpen(false);
         setAttachOpen(false);
+        setViewerImage(null);
+        setPendingPasteImage(null);
+        setWallpaperModalOpen(false);
+      }
+    };
+    const handleWindowPaste = (event: ClipboardEvent) => {
+      if (document.activeElement === textareaRef.current) return;
+      const items = event.clipboardData?.items;
+      if (!items) return;
+      for (let i = 0; i < items.length; i += 1) {
+        const item = items[i];
+        if (item?.type.startsWith('image/')) {
+          const blob = item.getAsFile();
+          if (blob) {
+            event.preventDefault();
+            openPastedImagePreview(blob);
+          }
+          break;
+        }
       }
     };
     document.addEventListener('mousedown', handlePointerDown);
     document.addEventListener('touchstart', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('paste', handleWindowPaste);
     return () => {
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('touchstart', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('paste', handleWindowPaste);
     };
   }, []);
 
@@ -323,6 +507,52 @@ export default function App() {
     }
   };
 
+  const openPastedImagePreview = (file: File) => {
+    const objectUrl = URL.createObjectURL(file);
+    const kb = Math.max(1, Math.round(file.size / 1024));
+    setPendingPasteImage({
+      url: objectUrl,
+      fileName: file.name || `pasted-image-${Date.now()}.png`,
+      fileSize: kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`,
+      caption: '',
+    });
+  };
+
+  const handleComposerPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      if (item?.type.startsWith('image/')) {
+        const blob = item.getAsFile();
+        if (blob) {
+          e.preventDefault();
+          openPastedImagePreview(blob);
+          return;
+        }
+      }
+    }
+  };
+
+  const handleSendPendingImage = () => {
+    if (!pendingPasteImage) return;
+    const currentMode = readStoredMode();
+    setSendMode(currentMode);
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: `msg-${Date.now()}`,
+        sender: 'me',
+        text: pendingPasteImage.caption.trim() || pendingPasteImage.fileName,
+        imageUrl: pendingPasteImage.url,
+        mode: currentMode,
+        timestamp: formatCurrentTime(),
+        read: false,
+      },
+    ]);
+    setPendingPasteImage(null);
+  };
+
   const handleFilePicked = (e: React.ChangeEvent<HTMLInputElement>, kind: 'image' | 'file') => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -330,19 +560,10 @@ export default function App() {
     setSendMode(currentMode);
 
     if (kind === 'image') {
-      const objectUrl = URL.createObjectURL(file);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `msg-${Date.now()}`,
-          sender: 'me',
-          text: file.name,
-          imageUrl: objectUrl,
-          mode: currentMode,
-          timestamp: formatCurrentTime(),
-          read: false,
-        },
-      ]);
+      openPastedImagePreview(file);
+      e.target.value = '';
+      setAttachOpen(false);
+      return;
     } else {
       setMessages((prev) => [
         ...prev,
@@ -419,6 +640,47 @@ export default function App() {
       clearLongPress();
     }
   };
+
+  const updateWallpaper = (next: WallpaperConfig) => {
+    setWallpaper(next);
+    try {
+      localStorage.setItem(WALLPAPER_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+
+  const handleWallpaperFilePicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !file.type.startsWith('image/')) return;
+    try {
+      const dataUrl = await compressWallpaperImage(file, 1280, 0.8);
+      updateWallpaper({ type: 'gallery', dataUrl });
+      setWallpaperModalOpen(false);
+    } catch {
+      // Ignore load error
+    }
+  };
+
+  const activeWallpaperPreset =
+    wallpaper.type === 'preset'
+      ? WALLPAPER_PRESETS.find((p) => p.id === wallpaper.id) || WALLPAPER_PRESETS[0]
+      : null;
+
+  const wallpaperBgStyle: React.CSSProperties =
+    wallpaper.type === 'gallery'
+      ? {
+          backgroundColor: '#0B141A',
+          backgroundImage: `url("${wallpaper.dataUrl}")`,
+          backgroundSize: 'cover',
+          backgroundPosition: 'center',
+          backgroundRepeat: 'no-repeat',
+        }
+      : activeWallpaperPreset!.style;
+
+  const isDefaultWallpaperActive =
+    wallpaper.type === 'preset' && Boolean(activeWallpaperPreset?.isDefault);
 
   const formattedTimer = `${String(Math.floor(callSeconds / 60)).padStart(2, '0')}:${String(
     callSeconds % 60
@@ -597,15 +859,17 @@ export default function App() {
           </div>
         )}
 
-        {/* SCROLLABLE MESSAGES AREA */}
-        <main
-          className="flex-1 overflow-y-auto no-scrollbar p-[15px] flex flex-col gap-[4px] bg-[#0C1317] bg-cover bg-center"
-          style={{
-            backgroundImage:
-              'radial-gradient(circle at 20% 20%, rgba(42,127,255,0.06), transparent 45%), radial-gradient(circle at 80% 75%, rgba(0,92,75,0.07), transparent 50%)',
-          }}
-        >
-          <div className="self-center my-2 text-[11px] font-medium text-[#8E9BA3]">Today</div>
+        {/* SCROLLABLE MESSAGES STAGE + STATIONARY WALLPAPER */}
+        <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden bg-[#0C1317]">
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute inset-0 z-0 transition-transform duration-300 ${
+              isDefaultWallpaperActive ? 'scale-[1.22]' : 'scale-100'
+            }`}
+            style={wallpaperBgStyle}
+          />
+          <main className="relative z-10 flex-1 overflow-y-auto no-scrollbar p-[15px] flex flex-col gap-[4px] bg-transparent">
+            <div className="self-center my-2 text-[11px] font-medium text-[#8E9BA3]">Today</div>
 
           {messages.map((msg) => {
             const isMe = msg.sender === 'me';
@@ -718,11 +982,21 @@ export default function App() {
                   )}
 
                   {msg.imageUrl && (
-                    <img
-                      src={msg.imageUrl}
-                      alt={msg.text}
-                      className="block max-w-[220px] w-full rounded-[12px] mb-1 object-cover"
-                    />
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setViewerImage(msg);
+                      }}
+                      aria-label="Open attached image"
+                      className="block p-0 border-0 bg-transparent rounded-[12px] mb-1 overflow-hidden cursor-zoom-in focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                    >
+                      <img
+                        src={msg.imageUrl}
+                        alt={msg.text}
+                        className="block max-w-[220px] w-full rounded-[12px] object-cover"
+                      />
+                    </button>
                   )}
 
                   {msg.fileName && (
@@ -788,8 +1062,9 @@ export default function App() {
               </div>
             );
           })}
-          <div ref={messagesEndRef} />
-        </main>
+            <div ref={messagesEndRef} />
+          </main>
+        </div>
 
         {/* REPLY PREVIEW BAR */}
         {replyingTo && (
@@ -844,6 +1119,17 @@ export default function App() {
                   <FileText className="w-4 h-4 text-[#25D366]" />
                   <span>File</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAttachOpen(false);
+                    setWallpaperModalOpen(true);
+                  }}
+                  className="w-full px-3.5 py-2.5 rounded-xl text-left text-sm text-white hover:bg-white/[0.08] flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Palette className="w-4 h-4 text-[#A78BFA]" />
+                  <span>Wallpaper</span>
+                </button>
               </div>
             )}
           </div>
@@ -861,6 +1147,13 @@ export default function App() {
             onChange={(e) => handleFilePicked(e, 'file')}
             className="hidden"
           />
+          <input
+            ref={wallpaperGalleryInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleWallpaperFilePicked}
+            className="hidden"
+          />
 
           <button
             type="button"
@@ -876,6 +1169,7 @@ export default function App() {
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={handleComposerKeyDown}
+            onPaste={handleComposerPaste}
             placeholder={isRecording ? 'Recording voice note...' : 'Message...'}
             rows={1}
             aria-label="Message input"
@@ -952,6 +1246,14 @@ export default function App() {
               <p className="text-xs text-[#8E9BA3] mt-2 tabular-nums">
                 {messages.length} messages in conversation
               </p>
+              <button
+                type="button"
+                onClick={() => setWallpaperModalOpen(true)}
+                className="mt-5 w-full max-w-xs h-11 px-4 rounded-2xl bg-[#141C23] border border-white/[0.09] hover:bg-white/[0.08] text-white text-sm font-medium flex items-center justify-center gap-2 cursor-pointer transition"
+              >
+                <Palette className="w-4 h-4 text-[#2A7FFF]" />
+                <span>Chat wallpaper</span>
+              </button>
             </div>
           </div>
         )}
@@ -1025,6 +1327,231 @@ export default function App() {
                 <PhoneOff className="w-5 h-5" />
                 <span className="text-[10px]">End</span>
               </button>
+            </div>
+          </div>
+        )}
+
+        {/* IMAGE MODAL (OPENED ON CLICKING BUBBLE IMAGE) */}
+        {viewerImage?.imageUrl && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Attached image preview"
+            onClick={() => setViewerImage(null)}
+            className="fixed inset-0 z-50 bg-black/92 backdrop-blur-md flex flex-col justify-between p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex items-center justify-between gap-3"
+            >
+              <div className="min-w-0">
+                <p className="m-0 text-sm font-semibold text-white truncate">
+                  {viewerImage.sender === 'me' ? 'You' : 'Yaw'}
+                </p>
+                <p className="m-0 text-[11px] text-white/60 tabular-nums">
+                  {viewerImage.timestamp}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={viewerImage.imageUrl}
+                  download={viewerImage.text || 'aizerchat-image.png'}
+                  aria-label="Download image"
+                  className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition"
+                >
+                  <Download className="w-[18px] h-[18px]" />
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setViewerImage(null)}
+                  aria-label="Close image modal"
+                  className="w-10 h-10 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex-1 min-h-0 flex items-center justify-center py-4">
+              <img
+                src={viewerImage.imageUrl}
+                alt={viewerImage.text}
+                onClick={(e) => e.stopPropagation()}
+                className="max-w-full max-h-[80vh] object-contain rounded-2xl shadow-2xl"
+              />
+            </div>
+
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex items-center justify-center gap-3 pb-2"
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  const target = viewerImage;
+                  setViewerImage(null);
+                  setReplyingTo(target);
+                }}
+                className="px-4 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition"
+              >
+                <Reply className="w-3.5 h-3.5" />
+                <span>Reply</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* PASTED / SELECTED IMAGE PREVIEW MODAL */}
+        {pendingPasteImage && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Send pasted image"
+            onClick={() => setPendingPasteImage(null)}
+            className="fixed inset-0 z-50 bg-black/75 backdrop-blur-md flex items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-sm rounded-3xl bg-[#11191E] border border-white/[0.1] p-4 shadow-2xl flex flex-col gap-3"
+            >
+              <div className="flex items-center justify-between">
+                <div className="min-w-0">
+                  <p className="m-0 text-sm font-semibold text-white truncate">
+                    {pendingPasteImage.fileName}
+                  </p>
+                  <p className="m-0 text-[11px] text-[#8E9BA3] tabular-nums">
+                    {pendingPasteImage.fileSize}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPendingPasteImage(null)}
+                  aria-label="Cancel pasted image"
+                  className="w-9 h-9 rounded-full bg-white/[0.08] hover:bg-white/[0.15] text-white flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="w-full max-h-[50vh] rounded-2xl bg-black/30 overflow-hidden flex items-center justify-center">
+                <img
+                  src={pendingPasteImage.url}
+                  alt={pendingPasteImage.fileName}
+                  className="max-w-full max-h-[50vh] object-contain"
+                />
+              </div>
+
+              <input
+                type="text"
+                value={pendingPasteImage.caption}
+                onChange={(e) =>
+                  setPendingPasteImage((prev) =>
+                    prev ? { ...prev, caption: e.target.value } : null
+                  )
+                }
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleSendPendingImage();
+                }}
+                placeholder="Add a caption..."
+                className="w-full h-10 px-3.5 rounded-full bg-[#0C1317] border border-white/[0.1] text-sm text-white placeholder:text-[#8E9BA3] outline-none focus:border-[#2A7FFF]"
+              />
+
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setPendingPasteImage(null)}
+                  className="flex-1 h-11 rounded-2xl bg-white/[0.08] hover:bg-white/[0.14] text-white text-sm font-semibold cursor-pointer transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSendPendingImage}
+                  className={`flex-1 h-11 rounded-2xl text-white text-sm font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition ${
+                    sendMode === 'text' ? 'bg-[#005C4B]' : 'bg-[#134E9E]'
+                  }`}
+                >
+                  <SendHorizontal className="w-4 h-4" />
+                  <span>Send</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        {/* WALLPAPER PICKER MODAL */}
+        {wallpaperModalOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Chat wallpaper"
+            onClick={() => setWallpaperModalOpen(false)}
+            className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-3xl bg-[#11191E] border border-white/[0.1] p-4 shadow-2xl flex flex-col gap-3.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="m-0 text-[16px] font-bold text-white">Chat wallpaper</h3>
+                  <p className="m-0 mt-0.5 text-[12px] text-[#8E9BA3]">
+                    Choose a subtle pattern or pick from your gallery
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWallpaperModalOpen(false)}
+                  aria-label="Close wallpaper picker"
+                  className="w-9 h-9 rounded-full bg-white/[0.08] hover:bg-white/[0.15] text-white flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5">
+                {WALLPAPER_PRESETS.map((preset) => {
+                  const isSelected = wallpaper.type === 'preset' && wallpaper.id === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => updateWallpaper({ type: 'preset', id: preset.id })}
+                      className={`p-1.5 rounded-2xl border bg-[#0C1317] flex flex-col items-center gap-1.5 cursor-pointer transition ${
+                        isSelected
+                          ? 'border-[#2A7FFF] ring-2 ring-[#2A7FFF]/35'
+                          : 'border-white/[0.09] hover:border-white/25'
+                      }`}
+                    >
+                      <div
+                        className="w-full h-[66px] rounded-xl border border-white/[0.07]"
+                        style={preset.swatchStyle}
+                      />
+                      <span className="text-[11.5px] font-semibold text-white truncate max-w-full">
+                        {preset.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => wallpaperGalleryInputRef.current?.click()}
+                  className="flex-1 h-11 rounded-2xl bg-[#2A7FFF] hover:bg-[#1E6CE6] text-white text-[13px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition"
+                >
+                  <ImageIcon className="w-4 h-4" />
+                  <span>Choose from Gallery</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateWallpaper({ type: 'preset', id: 'default' })}
+                  className="h-11 px-4 rounded-2xl bg-white/[0.08] hover:bg-white/[0.14] text-white text-[13px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset</span>
+                </button>
+              </div>
             </div>
           </div>
         )}

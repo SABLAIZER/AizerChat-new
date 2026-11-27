@@ -1367,6 +1367,15 @@ if (fileBtn) {
     });
 }
 
+const wallpaperBtn = document.getElementById("wallpaperBtn");
+if (wallpaperBtn) {
+    wallpaperBtn.addEventListener("click", (e) => {
+        e.preventDefault();
+        attachMenu?.classList.remove("show");
+        openWallpaperPicker();
+    });
+}
+
 if (galleryInput) {
     galleryInput.addEventListener("change", function () {
         const file = this.files && this.files[0];
@@ -1405,6 +1414,39 @@ if (fileInput) {
         prepareFileAttachment(file);
     });
 }
+
+function handlePastedImageEvent(e) {
+    const items = e.clipboardData && e.clipboardData.items;
+    if (!items || !items.length) return;
+
+    for (let i = 0; i < items.length; i += 1) {
+        const item = items[i];
+        if (item && item.type && item.type.startsWith("image/")) {
+            e.preventDefault();
+            if (isTextMode()) {
+                blockMediaInSmsMode(e);
+                return;
+            }
+            const blob = item.getAsFile();
+            if (!blob) return;
+            const ext = (item.type.split("/")[1] || "png").replace(/[^a-z0-9]/gi, "");
+            const namedFile = blob.name
+                ? blob
+                : new File([blob], `pasted-image-${Date.now()}.${ext}`, { type: item.type });
+            prepareImageAttachment(namedFile);
+            return;
+        }
+    }
+}
+
+if (messageInput) {
+    messageInput.addEventListener("paste", handlePastedImageEvent);
+}
+document.addEventListener("paste", (e) => {
+    if (e.target === messageInput) return;
+    if (attachmentPreview?.classList.contains("show")) return;
+    handlePastedImageEvent(e);
+});
 
 async function prepareImageAttachment(file) {
     try {
@@ -1532,8 +1574,8 @@ function openImagePreview(index, fromProfile = false) {
         st.textContent = `
             .imageViewer{position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.96);display:flex;flex-direction:column;align-items:center;justify-content:center;opacity:0;transition:.22s}
             .imageViewer.show{opacity:1}
-            .imageViewerTop{position:absolute;top:0;left:0;right:0;display:flex;justify-content:space-between;padding:14px}
-            .imageViewerClose{width:40px;height:40px;border-radius:50%;border:none;background:rgba(255,255,255,.15);color:#fff;font-size:20px;cursor:pointer}
+            .imageViewerTop{position:absolute;top:0;left:0;right:0;display:flex;justify-content:flex-end;gap:10px;padding:14px}
+            .imageViewerClose,.imageViewerDownload{width:40px;height:40px;border-radius:50%;border:none;background:rgba(255,255,255,.15);color:#fff;font-size:18px;cursor:pointer;display:flex;align-items:center;justify-content:center;text-decoration:none}
             .imageViewerBox{width:100%;height:100%;display:flex;align-items:center;justify-content:center;padding:60px 10px 90px}
             .imageViewerImage{max-width:100%;max-height:100%;object-fit:contain;border-radius:10px}
             .imageViewerBottom{position:absolute;bottom:0;left:0;right:0;display:flex;justify-content:center;gap:22px;padding:18px;background:linear-gradient(to top,rgba(0,0,0,.7),transparent)}
@@ -1555,7 +1597,8 @@ function openImagePreview(index, fromProfile = false) {
     `;
     viewer.innerHTML = `
         <div class="imageViewerTop">
-            <button class="imageViewerClose" type="button">✕</button>
+            <a class="imageViewerDownload" href="${escapeHTML(msg.image)}" download="${escapeHTML(msg.fileName || "aizerchat-image.jpg")}" aria-label="Download image" title="Download">⬇</a>
+            <button class="imageViewerClose" type="button" aria-label="Close image">✕</button>
         </div>
         <div class="imageViewerBox">
             <img src="${escapeHTML(msg.image)}" class="imageViewerImage" alt="Shared image">
@@ -1565,7 +1608,14 @@ function openImagePreview(index, fromProfile = false) {
     document.body.appendChild(viewer);
     requestAnimationFrame(() => viewer.classList.add("show"));
 
-    const close = () => viewer.remove();
+    const onEsc = (e) => {
+        if (e.key === "Escape") close();
+    };
+    const close = () => {
+        document.removeEventListener("keydown", onEsc);
+        viewer.remove();
+    };
+    document.addEventListener("keydown", onEsc);
     viewer.querySelector(".imageViewerClose").onclick = close;
     viewer.addEventListener("click", (e) => {
         if (e.target === viewer || e.target.classList.contains("imageViewerBox")) close();
@@ -1766,18 +1816,167 @@ if (profileNotificationsBtn) {
     });
 }
 
+const DEFAULT_WALLPAPER_URL = "/assets/aistudio/image_e05992d2.png";
+
+const WALLPAPER_PRESETS = [
+    {
+        id: "default",
+        label: "Aizer Doodle",
+        style: `background-color:#0E2346; background-image:url('${DEFAULT_WALLPAPER_URL}'); background-size:cover; background-position:center;`,
+        swatchStyle: `background-color:#0E2346; background-image:url('${DEFAULT_WALLPAPER_URL}'); background-size:130%; background-position:center;`,
+        isDefault: true
+    },
+    {
+        id: "grid",
+        label: "Midnight Grid",
+        style: "background-color:#0B141A; background-image:linear-gradient(rgba(255,255,255,0.045) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.045) 1px, transparent 1px); background-size:24px 24px;",
+        swatchStyle: "background-color:#0B141A; background-image:linear-gradient(rgba(255,255,255,0.09) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,0.09) 1px, transparent 1px); background-size:14px 14px;"
+    },
+    {
+        id: "diamonds",
+        label: "Soft Diamonds",
+        style: "background-color:#0D1821; background-image:repeating-linear-gradient(45deg, rgba(255,255,255,0.04) 0px, rgba(255,255,255,0.04) 1px, transparent 1px, transparent 16px), repeating-linear-gradient(-45deg, rgba(255,255,255,0.04) 0px, rgba(255,255,255,0.04) 1px, transparent 1px, transparent 16px);",
+        swatchStyle: "background-color:#0D1821; background-image:repeating-linear-gradient(45deg, rgba(255,255,255,0.09) 0px, rgba(255,255,255,0.09) 1px, transparent 1px, transparent 10px), repeating-linear-gradient(-45deg, rgba(255,255,255,0.09) 0px, rgba(255,255,255,0.09) 1px, transparent 1px, transparent 10px);"
+    },
+    {
+        id: "dots",
+        label: "Dot Matrix",
+        style: "background-color:#0B131A; background-image:radial-gradient(rgba(255,255,255,0.085) 1.2px, transparent 1.2px); background-size:18px 18px;",
+        swatchStyle: "background-color:#0B131A; background-image:radial-gradient(rgba(255,255,255,0.18) 1.2px, transparent 1.2px); background-size:10px 10px;"
+    },
+    {
+        id: "rings",
+        label: "Geo Waves",
+        style: "background-color:#0F1A24; background-image:repeating-radial-gradient(circle at 0 0, rgba(42,127,255,0.06) 0, rgba(42,127,255,0.06) 1px, transparent 1px, transparent 22px);",
+        swatchStyle: "background-color:#0F1A24; background-image:repeating-radial-gradient(circle at 0 0, rgba(42,127,255,0.16) 0, rgba(42,127,255,0.16) 1px, transparent 1px, transparent 12px);"
+    },
+    {
+        id: "clean",
+        label: "Clean Slate",
+        style: "background-color:var(--bg); background-image:none;",
+        swatchStyle: "background-color:#111B21; background-image:none;"
+    }
+];
+
+function getWallpaperConfig() {
+    const raw = localStorage.getItem(`wallpaper_v2_${chatId}`);
+    if (!raw) return { type: "preset", id: "default" };
+    try {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.type) return parsed;
+    } catch {
+        // Fallback to default
+    }
+    return { type: "preset", id: "default" };
+}
+
+function saveWallpaperConfig(cfg) {
+    localStorage.setItem(`wallpaper_v2_${chatId}`, JSON.stringify(cfg));
+    applyWallpaper();
+}
+
 function applyWallpaper() {
-    if (!messagesEl) return;
-    const wp = localStorage.getItem(`wallpaper_${chatId}`);
-    messagesEl.style.background = wp || "";
+    const bgLayer = document.getElementById("chatWallpaperBg");
+    if (!bgLayer) return;
+
+    const cfg = getWallpaperConfig();
+    if (cfg.type === "gallery" && cfg.dataUrl) {
+        bgLayer.classList.add("is-custom");
+        bgLayer.style.cssText = `background-color:#0B141A; background-image:url("${cfg.dataUrl}"); background-size:cover; background-position:center; background-repeat:no-repeat;`;
+        return;
+    }
+
+    const preset = WALLPAPER_PRESETS.find((p) => p.id === cfg.id) || WALLPAPER_PRESETS[0];
+    if (preset.isDefault) {
+        bgLayer.classList.remove("is-custom");
+        bgLayer.style.cssText = "";
+    } else {
+        bgLayer.classList.add("is-custom");
+        bgLayer.style.cssText = preset.style;
+    }
+}
+
+const wallpaperModal = document.getElementById("wallpaperModal");
+const wallpaperPresetGrid = document.getElementById("wallpaperPresetGrid");
+const closeWallpaperModal = document.getElementById("closeWallpaperModal");
+const wallpaperGalleryBtn = document.getElementById("wallpaperGalleryBtn");
+const wallpaperResetBtn = document.getElementById("wallpaperResetBtn");
+const wallpaperGalleryInput = document.getElementById("wallpaperGalleryInput");
+
+function renderWallpaperGrid() {
+    if (!wallpaperPresetGrid) return;
+    const active = getWallpaperConfig();
+    wallpaperPresetGrid.innerHTML = WALLPAPER_PRESETS.map((preset) => {
+        const isSelected = active.type === "preset" && active.id === preset.id;
+        return `
+            <button type="button" class="wallpaperOption${isSelected ? " active" : ""}" data-wp-id="${preset.id}">
+                <div class="wallpaperSwatch" style="${preset.swatchStyle}"></div>
+                <span class="wallpaperLabel">${escapeHTML(preset.label)}</span>
+            </button>
+        `;
+    }).join("");
+
+    wallpaperPresetGrid.querySelectorAll("[data-wp-id]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            saveWallpaperConfig({ type: "preset", id: btn.getAttribute("data-wp-id") });
+            renderWallpaperGrid();
+        });
+    });
+}
+
+function openWallpaperPicker() {
+    renderWallpaperGrid();
+    wallpaperModal?.classList.add("show");
+}
+
+function closeWallpaperPicker() {
+    wallpaperModal?.classList.remove("show");
+}
+
+if (closeWallpaperModal) closeWallpaperModal.onclick = closeWallpaperPicker;
+if (wallpaperModal) {
+    wallpaperModal.addEventListener("click", (e) => {
+        if (e.target === wallpaperModal) closeWallpaperPicker();
+    });
+}
+if (wallpaperResetBtn) {
+    wallpaperResetBtn.addEventListener("click", () => {
+        saveWallpaperConfig({ type: "preset", id: "default" });
+        renderWallpaperGrid();
+        showToast("Default wallpaper restored");
+    });
+}
+if (wallpaperGalleryBtn) {
+    wallpaperGalleryBtn.addEventListener("click", () => {
+        wallpaperGalleryInput?.click();
+    });
+}
+if (wallpaperGalleryInput) {
+    wallpaperGalleryInput.addEventListener("change", async function () {
+        const file = this.files && this.files[0];
+        if (!file) return;
+        if (!file.type.startsWith("image/")) {
+            showToast("Please choose an image file.");
+            this.value = "";
+            return;
+        }
+        try {
+            const compressed = await compressImageFile(file, 1280, 0.8);
+            saveWallpaperConfig({ type: "gallery", dataUrl: compressed });
+            renderWallpaperGrid();
+            closeWallpaperPicker();
+            showToast("Chat wallpaper updated");
+        } catch {
+            showToast("Could not load wallpaper image.");
+        } finally {
+            this.value = "";
+        }
+    });
 }
 
 if (profileWallpaperBtn) {
     profileWallpaperBtn.addEventListener("click", () => {
-        openPromptModal("Chat wallpaper (CSS color or gradient)", localStorage.getItem(`wallpaper_${chatId}`) || "", (val) => {
-            localStorage.setItem(`wallpaper_${chatId}`, val || "");
-            applyWallpaper();
-        });
+        openWallpaperPicker();
     });
 }
 

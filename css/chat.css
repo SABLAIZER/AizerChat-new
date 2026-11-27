@@ -270,7 +270,39 @@ body.embedded-chat .chatBackBtn{
    MESSAGES
 ========================================= */
 
+.chatMessagesStage{
+    position:relative;
+    flex:1;
+    min-height:0;
+    display:flex;
+    flex-direction:column;
+    overflow:hidden;
+    background:#0E2346;
+}
+
+.chatWallpaperBg{
+    position:absolute;
+    inset:0;
+    z-index:0;
+    pointer-events:none;
+    background-color:#0E2346;
+    background-image:url('/assets/aistudio/image_e05992d2.png');
+    background-size:cover;
+    background-position:center;
+    background-repeat:no-repeat;
+    transform:scale(1.22);
+    transition:opacity .2s ease;
+}
+
+.chatWallpaperBg.is-custom{
+    transform:none;
+    background-color:var(--bg);
+}
+
 #messages{
+
+    position:relative;
+    z-index:1;
 
     flex:1;
 
@@ -284,9 +316,7 @@ body.embedded-chat .chatBackBtn{
 
     gap:4px;
 
-    background:var(--chat-wallpaper, radial-gradient(circle at 20% 20%, rgba(42,127,255,0.06), transparent 45%), radial-gradient(circle at 80% 75%, rgba(0,92,75,0.07), transparent 50%), var(--bg));
-    background-size:cover;
-    background-position:center;
+    background:transparent;
 
     scrollbar-width:none;
 }
@@ -520,6 +550,8 @@ body.light-mode.dataMode .message.received{
     width:100%;
 
     border-radius:15px;
+
+    cursor:pointer;
 }
 
 
@@ -3013,9 +3045,7 @@ body.textMode .smsQuotaBar {
 }
 
 body.light-mode #messages {
-    background:var(--chat-wallpaper, #F5F7FB);
-    background-size:cover;
-    background-position:center;
+    background:transparent;
 }
 
 body.light-mode .chatSearchBar input {
@@ -3027,6 +3057,153 @@ body.light-mode .profileSubHeader button,
 body.light-mode .callBackBtn,
 body.light-mode .smsModalCancel {
     background:#EEF1F5;
+    color:#111B21;
+}
+
+/* =========================================================
+   WALLPAPER PICKER MODAL
+   ========================================================= */
+.wallpaperModalBackdrop{
+    position:fixed;
+    inset:0;
+    z-index:15000;
+    background:rgba(0,0,0,.68);
+    backdrop-filter:blur(10px);
+    -webkit-backdrop-filter:blur(10px);
+    display:none;
+    align-items:flex-end;
+    justify-content:center;
+    padding:14px;
+}
+
+.wallpaperModalBackdrop.show{
+    display:flex;
+}
+
+.wallpaperSheet{
+    width:100%;
+    max-width:420px;
+    padding:16px;
+    border-radius:22px;
+    background:var(--card);
+    border:1px solid var(--line);
+    color:var(--text);
+    box-shadow:0 20px 55px rgba(0,0,0,.5);
+    display:flex;
+    flex-direction:column;
+    gap:14px;
+}
+
+.wallpaperSheetHeader{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+}
+
+.wallpaperSheetHeader strong{
+    font-size:16px;
+    font-weight:700;
+}
+
+.wallpaperCloseBtn{
+    width:34px;
+    height:34px;
+    border:none;
+    border-radius:50%;
+    background:rgba(255,255,255,.08);
+    color:var(--text);
+    font-size:15px;
+    cursor:pointer;
+}
+
+.wallpaperGrid{
+    display:grid;
+    grid-template-columns:repeat(3, 1fr);
+    gap:10px;
+}
+
+.wallpaperOption{
+    border:2px solid transparent;
+    border-radius:14px;
+    padding:0;
+    background:transparent;
+    color:var(--text);
+    cursor:pointer;
+    overflow:hidden;
+    display:flex;
+    flex-direction:column;
+    align-items:stretch;
+    transition:border-color .15s ease, transform .15s ease;
+}
+
+.wallpaperOption:active{
+    transform:scale(.96);
+}
+
+.wallpaperOption.active{
+    border-color:#2A7FFF;
+}
+
+.wallpaperSwatch{
+    width:100%;
+    height:72px;
+    background-color:#0C1317;
+    background-size:cover;
+    background-position:center;
+}
+
+.wallpaperLabel{
+    padding:6px 4px;
+    font-size:11px;
+    font-weight:600;
+    text-align:center;
+    background:rgba(255,255,255,.04);
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+}
+
+.wallpaperActions{
+    display:flex;
+    gap:8px;
+}
+
+.wallpaperGalleryBtn,
+.wallpaperResetBtn{
+    height:42px;
+    border:none;
+    border-radius:13px;
+    font-size:13px;
+    font-weight:600;
+    cursor:pointer;
+}
+
+.wallpaperGalleryBtn{
+    flex:1.4;
+    background:#2A7FFF;
+    color:#FFFFFF;
+}
+
+.wallpaperResetBtn{
+    flex:1;
+    background:rgba(255,255,255,.08);
+    color:var(--text);
+}
+
+body.light-mode .wallpaperSheet{
+    background:#FFFFFF;
+    border-color:#E5E7EB;
+    color:#111B21;
+}
+
+body.light-mode .wallpaperCloseBtn,
+body.light-mode .wallpaperResetBtn{
+    background:#EEF1F5;
+    color:#111B21;
+}
+
+body.light-mode .wallpaperLabel{
+    background:#F3F4F6;
     color:#111B21;
 }
 

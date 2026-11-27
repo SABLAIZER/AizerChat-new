@@ -22,6 +22,12 @@ if (fs.existsSync(firebaseConfig)) {
     fs.copyFileSync(firebaseConfig, path.join(outDir, "firebase-applet-config.json"));
 }
 
+// Copy public assets (e.g., uploaded wallpapers in public/assets)
+const publicDir = path.join(__dirname, "public");
+if (fs.existsSync(publicDir)) {
+    fs.cpSync(publicDir, outDir, { recursive: true });
+}
+
 // Copy static asset directories
 for (const dirName of ["css", "js", "images"]) {
     const srcDir = path.join(__dirname, dirName);
