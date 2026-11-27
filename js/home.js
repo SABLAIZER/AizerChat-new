@@ -298,10 +298,9 @@ function buildChatPreviewHTML(chat) {
         return `<span class="typingPreview">typing<span class="typingDots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span></span>`;
     }
     const cleanText = normalizePreviewText(chat.message);
-    const ticksHtml = renderMessageTicksHTML(chat);
     const isMine = Boolean(chat.lastMessageSenderId && chat.lastMessageSenderId === currentUser?.uid);
     const youPrefix = isMine ? `<span class="youPrefix">You: </span>` : "";
-    return `<span class="chatPreviewText">${youPrefix}${escapeHTML(cleanText)}</span>${ticksHtml}`;
+    return `<span class="chatPreviewText">${youPrefix}${escapeHTML(cleanText)}</span>`;
 }
 
 function setOnlineMiniMode(mini) {
@@ -733,6 +732,8 @@ function buildSwipeChatItem(chat) {
         ? `<span class="muteMiniIcon" title="Muted">🔕</span>`
         : "";
 
+    const ticksHtml = typingNow ? "" : renderMessageTicksHTML(chat);
+
     card.innerHTML = `
         <div class="avatar">
             ${buildAvatarHTML(chat.name, chat.image, chat.isAdmin)}
@@ -747,8 +748,8 @@ function buildSwipeChatItem(chat) {
             <div class="chatBottomRow">
                 <p class="chatPreviewLine">${buildChatPreviewHTML(chat)}</p>
                 ${
-                    isUnread
-                        ? `<div class="badge">${Number(chat.unread)}</div>`
+                    ticksHtml || isUnread
+                        ? `<div class="chatBottomRight">${ticksHtml}${isUnread ? `<div class="badge">${Number(chat.unread)}</div>` : ""}</div>`
                         : ""
                 }
             </div>

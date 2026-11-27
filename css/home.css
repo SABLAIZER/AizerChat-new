@@ -610,19 +610,19 @@ body.textMode .tabs button.active {
 
     overflow: visible;
 
-    padding: 0 0 74px;
+    padding: 4px 12px 74px;
 
     background: #0B141A;
 }
 
 
 /* =========================================================
-   SECTION HEADERS, SWIPE WRAPPER & FLAT WHATSAPP ROW
+   SECTION HEADERS, SWIPE WRAPPER & COMPACT CARD
    ========================================================= */
 
 .chatSectionTitle {
     width: 100%;
-    padding: 8px 12px 4px;
+    padding: 4px 4px 5px;
     font-size: 11px;
     font-weight: 700;
     letter-spacing: .05em;
@@ -636,10 +636,10 @@ body.textMode .tabs button.active {
 .chatSwipeItem {
     position: relative;
     width: 100%;
-    margin-bottom: 0;
-    border-radius: 0;
-    border-bottom: 1px solid #222D34;
-    background: #0B141A;
+    margin-bottom: 5px;
+    border-radius: 14px;
+    border: none;
+    background: transparent;
     overflow: hidden;
     touch-action: pan-y;
     user-select: none;
@@ -710,25 +710,25 @@ body.textMode .tabs button.active {
     z-index: 2;
 
     width: 100%;
-    height: 68px;
-    min-height: 68px;
+    height: 64px;
+    min-height: 64px;
 
     display: flex;
     align-items: center;
 
     gap: 12px;
 
-    padding: 10px 12px;
+    padding: 8px 12px;
 
-    margin-bottom: 0;
+    margin-bottom: 5px;
 
-    border-radius: 0;
+    border-radius: 14px;
 
-    background: #0B141A;
+    background: #131E25;
 
-    border: none;
+    border: 1px solid rgba(255,255,255,.07);
 
-    box-shadow: none;
+    box-shadow: 0 2px 8px rgba(0,0,0,.18);
 
     cursor: pointer;
 
@@ -743,7 +743,7 @@ body.textMode .tabs button.active {
 
 .chatCard:active {
 
-    background: #182229;
+    background: #192730;
 }
 
 
@@ -843,6 +843,14 @@ body.textMode .tabs button.active {
     min-width: 0;
 }
 
+.chatBottomRight {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
 .chatInfo h3 {
 
     margin: 0;
@@ -934,7 +942,7 @@ body.textMode .tabs button.active {
 
 .chatPreviewText {
     min-width: 0;
-    flex: 0 1 auto;
+    flex: 1;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -1065,12 +1073,11 @@ body.textMode .tabs button.active {
 
 .archivedToggleBtn {
     width: 100%;
-    margin: 0;
-    padding: 12px;
-    border-radius: 0;
-    border: none;
-    border-bottom: 1px solid #222D34;
-    background: #0B141A;
+    margin: 4px 0 6px;
+    padding: 10px 12px;
+    border-radius: 14px;
+    border: 1px solid rgba(255,255,255,.07);
+    background: #131E25;
     color: var(--text);
     display: flex;
     align-items: center;
@@ -1087,7 +1094,7 @@ body.textMode .tabs button.active {
 }
 
 .archivedToggleBtn:active {
-    background: #182229;
+    background: #192730;
 }
 
 
@@ -1421,7 +1428,7 @@ body.light-mode .onlineNowSection,
 body.light-mode .tabs,
 body.light-mode #chatList {
 
-    background: #FFFFFF;
+    background: #F5F7FB;
 }
 
 body.light-mode .searchContainer {
@@ -1469,17 +1476,17 @@ body.light-mode.textMode .tabs button.active {
 }
 
 body.light-mode .chatSwipeItem {
-    background: #FFFFFF;
-    border-bottom: 1px solid #E5E7EB;
+    background: transparent;
+    border: none;
 }
 
 body.light-mode .chatCard {
 
     background: #FFFFFF;
 
-    border: none;
+    border: 1px solid #E5E7EB;
 
-    box-shadow: none;
+    box-shadow: 0 2px 8px rgba(15,23,42,.05);
 }
 
 body.light-mode .chatCard:active {
@@ -1680,7 +1687,7 @@ body.textMode .bottomNav button.active{
     #chatList {
         height: auto;
         overflow: visible;
-        padding: 0 max(24px, calc((100% - 880px) / 2)) 80px;
+        padding: 4px max(24px, calc((100% - 880px) / 2)) 80px;
     }
 
     .chatSectionTitle,
@@ -1692,15 +1699,15 @@ body.textMode .bottomNav button.active{
     }
 
     .chatSwipeItem {
-        margin-bottom: 0;
+        margin-bottom: 5px;
     }
 
     .chatCard {
         max-width: 880px;
-        height: 68px;
-        min-height: 68px;
-        margin: 0 auto;
-        padding: 10px 12px;
+        height: 64px;
+        min-height: 64px;
+        margin: 0 auto 5px;
+        padding: 8px 12px;
     }
 
     .chatSwipeItem .chatCard {
