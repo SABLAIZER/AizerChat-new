@@ -40,7 +40,9 @@ body.embedded-chat .chatBackBtn{
 
 .chatHeader{
 
-    height:72px;
+    position:relative;
+
+    height:64px;
     flex-shrink:0;
 
     display:flex;
@@ -48,9 +50,9 @@ body.embedded-chat .chatBackBtn{
 
     gap:10px;
 
-    padding:0 14px;
+    padding:0 12px;
 
-    background:rgba(20,28,35,.82);
+    background:rgba(20,28,35,.86);
 
     backdrop-filter:blur(30px);
     -webkit-backdrop-filter:blur(30px);
@@ -63,8 +65,8 @@ body.embedded-chat .chatBackBtn{
 
 .chatBackBtn{
 
-    width:42px;
-    height:42px;
+    width:38px;
+    height:38px;
 
     flex-shrink:0;
 
@@ -75,7 +77,7 @@ body.embedded-chat .chatBackBtn{
 
     color:var(--text);
 
-    font-size:23px;
+    font-size:21px;
 
     display:flex;
     align-items:center;
@@ -93,10 +95,21 @@ body.embedded-chat .chatBackBtn{
 }
 
 
+.contactAvatarBtn{
+    padding:0;
+    border:none;
+    background:transparent;
+    cursor:pointer;
+    flex-shrink:0;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+}
+
 .chatHeader img{
 
-    width:46px;
-    height:46px;
+    width:42px;
+    height:42px;
 
     flex-shrink:0;
 
@@ -112,6 +125,11 @@ body.embedded-chat .chatBackBtn{
 
     min-width:0;
     flex:1;
+    display:flex;
+    flex-direction:column;
+    justify-content:center;
+    gap:1px;
+    cursor:pointer;
 }
 
 
@@ -122,6 +140,8 @@ body.embedded-chat .chatBackBtn{
     color:var(--text);
 
     font-size:16px;
+    font-weight:700;
+    line-height:1.2;
 
     white-space:nowrap;
 
@@ -135,7 +155,12 @@ body.embedded-chat .chatBackBtn{
 
     color:var(--primary);
 
-    font-size:12px;
+    font-size:11.5px;
+    line-height:1.2;
+
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
 }
 
 
@@ -146,13 +171,16 @@ body.embedded-chat .chatBackBtn{
     align-items:center;
 
     gap:6px;
+
+    flex-shrink:0;
 }
 
 
-.chatActions button{
+.chatActions > button,
+.callTriggerBtn{
 
-    width:40px;
-    height:40px;
+    width:38px;
+    height:38px;
 
     border:none;
     border-radius:50%;
@@ -161,13 +189,80 @@ body.embedded-chat .chatBackBtn{
 
     color:var(--text);
 
-    font-size:19px;
+    font-size:18px;
 
     display:flex;
     align-items:center;
     justify-content:center;
 
     cursor:pointer;
+
+    transition:background .18s ease, transform .15s ease;
+}
+
+.chatActions > button:active,
+.callTriggerBtn:active{
+    transform:scale(.92);
+}
+
+.callDropdownWrap{
+    position:relative;
+    display:inline-flex;
+    align-items:center;
+}
+
+.callTriggerBtn{
+    width:auto;
+    height:38px;
+    padding:0 10px;
+    border-radius:19px;
+    gap:3px;
+}
+
+.callCaret{
+    opacity:.78;
+}
+
+.callDropdownMenu{
+    position:absolute;
+    top:calc(100% + 8px);
+    right:0;
+    min-width:154px;
+    padding:6px;
+    border-radius:14px;
+    background:var(--card);
+    border:1px solid var(--line);
+    box-shadow:0 14px 36px rgba(0,0,0,.45);
+    display:none;
+    flex-direction:column;
+    gap:2px;
+    z-index:200;
+}
+
+.callDropdownMenu.show{
+    display:flex;
+}
+
+.callDropdownMenu button{
+    width:100%;
+    height:40px;
+    padding:0 12px;
+    border:none;
+    border-radius:10px;
+    background:transparent;
+    color:var(--text);
+    font-size:13.5px;
+    font-weight:600;
+    text-align:left;
+    display:flex;
+    align-items:center;
+    gap:8px;
+    cursor:pointer;
+}
+
+.callDropdownMenu button:hover,
+.callDropdownMenu button:active{
+    background:rgba(255,255,255,.09);
 }
 
 
@@ -703,12 +798,28 @@ body.light-mode .chatHeader{
 
 
 body.light-mode .chatBackBtn,
-body.light-mode .chatActions button,
+body.light-mode .chatActions > button,
+body.light-mode .callTriggerBtn,
 body.light-mode .chatToolBtn{
 
     background:#EEF1F5;
 
     color:#111B21;
+}
+
+body.light-mode .callDropdownMenu{
+    background:#FFFFFF;
+    border-color:#E5E7EB;
+    box-shadow:0 12px 30px rgba(15,23,42,.14);
+}
+
+body.light-mode .callDropdownMenu button{
+    color:#111B21;
+}
+
+body.light-mode .callDropdownMenu button:hover,
+body.light-mode .callDropdownMenu button:active{
+    background:#F3F4F6;
 }
 
 

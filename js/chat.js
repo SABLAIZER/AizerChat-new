@@ -1821,30 +1821,80 @@ async function logCallRecord(callType = "voice") {
     }
 }
 
+const callDropdownWrap = document.getElementById("callDropdownWrap");
+const callDropdownMenu = document.getElementById("callDropdownMenu");
+const voiceCallOption = document.getElementById("voiceCallOption");
+const videoCallOption = document.getElementById("videoCallOption");
+
+function closeCallDropdown() {
+    if (callDropdownMenu) {
+        callDropdownMenu.classList.remove("show");
+    }
+    if (callBtn) {
+        callBtn.setAttribute("aria-expanded", "false");
+    }
+}
+
+function startCall(callType = "voice") {
+    closeCallDropdown();
+    if (isTextMode()) {
+        showToast("SMS Mode: Switch to Data Mode on Home to place voice/video calls.");
+        return;
+    }
+    if (!callScreen) return;
+    syncPartnerUI();
+    if (callStatus) {
+        callStatus.textContent = callType === "video" ? "Video calling..." : "Calling...";
+    }
+    callSeconds = 0;
+    if (callTimer) callTimer.textContent = "00:00";
+    clearInterval(callTimerInterval);
+    callTimerInterval = setInterval(() => {
+        callSeconds++;
+        if (callTimer) {
+            callTimer.textContent = `${String(Math.floor(callSeconds / 60)).padStart(2, "0")}:${String(callSeconds % 60).padStart(2, "0")}`;
+        }
+        if (callSeconds === 2 && callStatus) {
+            callStatus.textContent = callType === "video" ? "Video ringing..." : "Ringing...";
+        }
+    }, 1000);
+    callScreen.classList.add("show");
+    logCallRecord(callType);
+}
+
 if (callBtn) {
     callBtn.addEventListener("click", (e) => {
         e.preventDefault();
-        if (isTextMode()) {
-            showToast("SMS Mode: Switch to Data Mode to place voice/video calls.");
+        e.stopPropagation();
+        if (!callDropdownMenu) {
+            startCall("voice");
             return;
         }
-        if (!callScreen) return;
-        syncPartnerUI();
-        if (callStatus) callStatus.textContent = "Calling...";
-        callSeconds = 0;
-        if (callTimer) callTimer.textContent = "00:00";
-        clearInterval(callTimerInterval);
-        callTimerInterval = setInterval(() => {
-            callSeconds++;
-            if (callTimer) {
-                callTimer.textContent = `${String(Math.floor(callSeconds / 60)).padStart(2, "0")}:${String(callSeconds % 60).padStart(2, "0")}`;
-            }
-            if (callSeconds === 2 && callStatus) callStatus.textContent = "Ringing...";
-        }, 1000);
-        callScreen.classList.add("show");
-        logCallRecord("voice");
+        const willOpen = !callDropdownMenu.classList.contains("show");
+        callDropdownMenu.classList.toggle("show", willOpen);
+        callBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
     });
 }
+
+if (voiceCallOption) {
+    voiceCallOption.addEventListener("click", (e) => {
+        e.stopPropagation();
+        startCall("voice");
+    });
+}
+
+if (videoCallOption) {
+    videoCallOption.addEventListener("click", (e) => {
+        e.stopPropagation();
+        startCall("video");
+    });
+}
+
+document.addEventListener("click", (e) => {
+    if (callDropdownWrap && !callDropdownWrap.contains(e.target)) {
+        closeCallDropdown();
+    }
+});
 
 function endCall() {
     clearInterval(callTimerInterval);
@@ -2037,17 +2087,6 @@ async function initChat() {
     applyWallpaper();
     updateModeControls();
     refreshSmsQuotaUI();
-
-    const modePill = document.getElementById("mode-pill");
-    if (modePill) {
-        modePill.addEventListener("click", () => {
-            setTimeout(() => {
-                updateModeControls();
-                syncPartnerUI();
-                refreshSmsQuotaUI();
-            }, 30);
-        });
-    }
 
     window.addEventListener("storage", (e) => {
         if (e.key === "textMode") {

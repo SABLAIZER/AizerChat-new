@@ -16,23 +16,38 @@
 
         <!-- CHAT HEADER -->
         <header class="chatHeader">
-            <button id="backBtn" class="chatBackBtn" type="button">←</button>
+            <button id="backBtn" class="chatBackBtn" type="button" aria-label="Back">←</button>
 
-            <button id="contactProfileBtn" type="button" style="padding:0;border:none;background:transparent;cursor:pointer;">
+            <button id="contactProfileBtn" class="contactAvatarBtn" type="button" aria-label="Contact info">
                 <img id="contactAvatar" src="images/profile.jpg" alt="Contact">
             </button>
 
-            <div class="contactInfo" style="cursor:pointer;" onclick="document.getElementById('contactProfileBtn').click()">
+            <div class="contactInfo" onclick="document.getElementById('contactProfileBtn').click()">
                 <h3 id="contactName">AizerChat</h3>
                 <small id="contactStatus">Connecting...</small>
             </div>
 
             <div class="chatActions">
-                <button id="mode-pill" class="mode-pill data" type="button" title="Switch Data / SMS Mode" style="width:auto;height:30px;padding:0 9px;border-radius:15px;font-size:11px;display:flex;align-items:center;gap:4px;">
-                    <span>🔵</span><span>Data</span>
+                <button id="chatSearchBtn" title="Search" aria-label="Search messages" type="button">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="11" cy="11" r="7"/>
+                        <path d="M20 20l-3.5-3.5"/>
+                    </svg>
                 </button>
-                <button id="chatSearchBtn" title="Search" type="button">🔎</button>
-                <button id="callBtn" title="Call" type="button">☎</button>
+                <div class="callDropdownWrap" id="callDropdownWrap">
+                    <button id="callBtn" class="callTriggerBtn" title="Call options" aria-label="Call options" aria-haspopup="true" aria-expanded="false" type="button">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>
+                        </svg>
+                        <svg class="callCaret" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M6 9l6 6 6-6"/>
+                        </svg>
+                    </button>
+                    <div id="callDropdownMenu" class="callDropdownMenu" role="menu">
+                        <button id="voiceCallOption" type="button" role="menuitem">📞 Voice Call</button>
+                        <button id="videoCallOption" type="button" role="menuitem">📹 Video Call</button>
+                    </div>
+                </div>
             </div>
         </header>
 
