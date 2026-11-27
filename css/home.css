@@ -16,7 +16,7 @@
 
     overflow: hidden;
 
-    background: var(--bg);
+    background: #0B141A;
 }
 
 .homeSidebar{
@@ -25,7 +25,7 @@
     display:flex;
     flex-direction:column;
     overflow:hidden;
-    background:var(--bg);
+    background:#0B141A;
 }
 
 .homeScrollArea{
@@ -33,7 +33,7 @@
     min-height:0;
     overflow-y:auto;
     scrollbar-width:none;
-    background:var(--bg);
+    background:#0B141A;
 }
 
 .homeScrollArea::-webkit-scrollbar{
@@ -318,7 +318,7 @@ body.textMode .mode-pill {
 
     padding: 8px 14px 0;
 
-    background: var(--bg);
+    background: #0B141A;
 }
 
 .searchContainer {
@@ -392,7 +392,7 @@ body.textMode .mode-pill {
     width: 100%;
     max-height: 118px;
     padding: 8px 14px 2px;
-    background: var(--bg);
+    background: #0B141A;
     overflow: hidden;
     opacity: 1;
     transform: translateY(0) scale(1);
@@ -526,7 +526,7 @@ body.online-mini .onlineFriendName {
 
     scrollbar-width: none;
 
-    background: var(--bg);
+    background: #0B141A;
 }
 
 .tabs::-webkit-scrollbar {
@@ -610,19 +610,19 @@ body.textMode .tabs button.active {
 
     overflow: visible;
 
-    padding: 2px 14px 74px;
+    padding: 0 0 74px;
 
-    background: var(--bg);
+    background: #0B141A;
 }
 
 
 /* =========================================================
-   SECTION HEADERS, SWIPE WRAPPER & CHAT CARD
+   SECTION HEADERS, SWIPE WRAPPER & FLAT WHATSAPP ROW
    ========================================================= */
 
 .chatSectionTitle {
     width: 100%;
-    padding: 2px 4px 5px;
+    padding: 8px 12px 4px;
     font-size: 11px;
     font-weight: 700;
     letter-spacing: .05em;
@@ -636,8 +636,10 @@ body.textMode .tabs button.active {
 .chatSwipeItem {
     position: relative;
     width: 100%;
-    margin-bottom: 6px;
-    border-radius: 16px;
+    margin-bottom: 0;
+    border-radius: 0;
+    border-bottom: 1px solid #222D34;
+    background: #0B141A;
     overflow: hidden;
     touch-action: pan-y;
     user-select: none;
@@ -651,6 +653,19 @@ body.textMode .tabs button.active {
     width: 132px;
     display: flex;
     z-index: 1;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .15s ease;
+}
+
+.chatSwipeItem.reveal-left .chatSwipeActionsLeft {
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.chatSwipeItem.reveal-right .chatSwipeActionsRight {
+    opacity: 1;
+    pointer-events: auto;
 }
 
 .chatSwipeActionsLeft {
@@ -695,6 +710,8 @@ body.textMode .tabs button.active {
     z-index: 2;
 
     width: 100%;
+    height: 68px;
+    min-height: 68px;
 
     display: flex;
     align-items: center;
@@ -703,26 +720,21 @@ body.textMode .tabs button.active {
 
     padding: 10px 12px;
 
-    margin-bottom: 6px;
+    margin-bottom: 0;
 
-    border-radius: 15px;
+    border-radius: 0;
 
-    background: rgba(255,255,255,.04);
+    background: #0B141A;
 
-    border: 1px solid rgba(255,255,255,.06);
+    border: none;
 
-    backdrop-filter: blur(18px);
-    -webkit-backdrop-filter: blur(18px);
-
-    box-shadow:
-        0 2px 10px rgba(0,0,0,.14);
+    box-shadow: none;
 
     cursor: pointer;
 
     transition:
         transform .18s ease,
-        background .2s ease,
-        border-color .2s ease;
+        background .15s ease;
 }
 
 .chatSwipeItem .chatCard {
@@ -731,30 +743,28 @@ body.textMode .tabs button.active {
 
 .chatCard:active {
 
-    background: rgba(28,38,46,.98);
-
-    border-color: rgba(255,255,255,.14);
+    background: #182229;
 }
 
 
 /* =========================================================
-   AVATAR & MONOGRAM INITIALS
+   AVATAR & MONOGRAM INITIALS (48px)
    ========================================================= */
 
 .avatar {
 
     position: relative;
 
-    width: 50px;
-    height: 50px;
+    width: 48px;
+    height: 48px;
 
     flex-shrink: 0;
 }
 
 .avatar img {
 
-    width: 50px;
-    height: 50px;
+    width: 48px;
+    height: 48px;
 
     display: block;
 
@@ -762,22 +772,22 @@ body.textMode .tabs button.active {
 
     border-radius: 50%;
 
-    border: 1.5px solid var(--primary);
+    border: none;
 }
 
 .avatarInitial {
-    width: 50px;
-    height: 50px;
+    width: 48px;
+    height: 48px;
     border-radius: 50%;
     display: flex;
     align-items: center;
     justify-content: center;
     color: #FFFFFF;
-    font-size: 19px;
+    font-size: 18px;
     font-weight: 700;
     letter-spacing: -0.02em;
-    border: 1.5px solid rgba(255,255,255,.16);
-    box-shadow: 0 3px 10px rgba(0,0,0,.20);
+    border: none;
+    box-shadow: none;
 }
 
 .onlineDot {
@@ -787,17 +797,16 @@ body.textMode .tabs button.active {
     right: 0;
     bottom: 0;
 
-    width: 11px;
-    height: 11px;
+    width: 10px;
+    height: 10px;
 
     border-radius: 50%;
 
     background: #25D366;
 
-    border: 2px solid var(--bg);
+    border: 2px solid #FFFFFF;
 
-    box-shadow:
-        0 0 8px rgba(37,211,102,.55);
+    box-shadow: none;
 }
 
 
@@ -810,11 +819,36 @@ body.textMode .tabs button.active {
     flex: 1;
 
     min-width: 0;
+
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+}
+
+.chatTopRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+}
+
+.chatBottomRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 2px;
+    min-height: 18px;
+    min-width: 0;
 }
 
 .chatInfo h3 {
 
     margin: 0;
+
+    flex: 1;
+    min-width: 0;
 
     color: #FFFFFF;
 
@@ -842,9 +876,9 @@ body.textMode .tabs button.active {
 
 .adminBadge {
     flex-shrink: 0;
-    font-size: 9px;
+    font-size: 8.5px;
     font-weight: 700;
-    padding: 1.5px 5px;
+    padding: 1px 5px;
     border-radius: 999px;
     background: var(--primary-soft);
     color: var(--primary);
@@ -876,7 +910,8 @@ body.textMode .tabs button.active {
 }
 
 .chatPreviewLine {
-    margin: 2px 0 0;
+    margin: 0;
+    flex: 1;
     display: flex;
     align-items: center;
     gap: 3px;
@@ -884,7 +919,7 @@ body.textMode .tabs button.active {
     color: #8696A0;
     font-size: 13px;
     font-weight: 400;
-    line-height: 1.25;
+    line-height: 18px;
 }
 
 .chatCard.unread .chatInfo h3 {
@@ -899,6 +934,7 @@ body.textMode .tabs button.active {
 
 .chatPreviewText {
     min-width: 0;
+    flex: 0 1 auto;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -916,6 +952,7 @@ body.textMode .tabs button.active {
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    vertical-align: middle;
     color: #8696A0;
 }
 
@@ -935,7 +972,7 @@ body.textMode .tabs button.active {
     color: #00A884;
     font-weight: 600;
     font-size: 13px;
-    line-height: 1.25;
+    line-height: 18px;
 }
 
 .typingDots {
@@ -969,42 +1006,24 @@ body.textMode .tabs button.active {
 
 
 /* =========================================================
-   CHAT META & UNREAD BADGE
+   CHAT TIME & UNREAD BADGE
    ========================================================= */
 
-.chatMeta {
-
-    display: flex;
-
-    flex-direction: column;
-
-    align-items: flex-end;
-
-    justify-content: space-between;
-
-    min-height: 36px;
-
-    gap: 4px;
-
-    flex-shrink: 0;
-
-    color: #8696A0;
-
-    font-size: 11px;
-    font-weight: 500;
-    line-height: 1.15;
-}
-
-.chatCard.unread .chatMeta {
-    color: #00A884;
-    font-weight: 600;
-}
-
 .chatTimeRow {
-    display: flex;
+    display: inline-flex;
     align-items: center;
     gap: 3px;
+    flex-shrink: 0;
     white-space: nowrap;
+    color: #8696A0;
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1.2;
+}
+
+.chatCard.unread .chatTimeRow {
+    color: #00A884;
+    font-weight: 600;
 }
 
 .pinMiniIcon,
@@ -1020,6 +1039,8 @@ body.textMode .tabs button.active {
 
     padding: 0 4px;
 
+    flex-shrink: 0;
+
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1034,8 +1055,7 @@ body.textMode .tabs button.active {
     font-weight: 700;
     line-height: 1;
 
-    box-shadow:
-        0 2px 6px rgba(0, 168, 132, .32);
+    box-shadow: none;
 }
 
 
@@ -1045,11 +1065,12 @@ body.textMode .tabs button.active {
 
 .archivedToggleBtn {
     width: 100%;
-    margin: 8px 0 6px;
-    padding: 10px 14px;
-    border-radius: 16px;
-    border: 1px solid rgba(255,255,255,.08);
-    background: rgba(255,255,255,.05);
+    margin: 0;
+    padding: 12px;
+    border-radius: 0;
+    border: none;
+    border-bottom: 1px solid #222D34;
+    background: #0B141A;
     color: var(--text);
     display: flex;
     align-items: center;
@@ -1057,7 +1078,7 @@ body.textMode .tabs button.active {
     font-size: 13px;
     font-weight: 600;
     cursor: pointer;
-    transition: background .2s ease, transform .18s ease;
+    transition: background .2s ease;
 }
 
 .archivedToggleBtn strong {
@@ -1066,7 +1087,7 @@ body.textMode .tabs button.active {
 }
 
 .archivedToggleBtn:active {
-    transform: scale(.985);
+    background: #182229;
 }
 
 
@@ -1400,7 +1421,7 @@ body.light-mode .onlineNowSection,
 body.light-mode .tabs,
 body.light-mode #chatList {
 
-    background: #F5F7FB;
+    background: #FFFFFF;
 }
 
 body.light-mode .searchContainer {
@@ -1447,21 +1468,23 @@ body.light-mode.textMode .tabs button.active {
     box-shadow: 0 4px 14px rgba(37, 211, 102, .32);
 }
 
+body.light-mode .chatSwipeItem {
+    background: #FFFFFF;
+    border-bottom: 1px solid #E5E7EB;
+}
+
 body.light-mode .chatCard {
 
     background: #FFFFFF;
 
-    border-color: #E5E7EB;
+    border: none;
 
-    box-shadow:
-        0 5px 18px rgba(0,0,0,.05);
+    box-shadow: none;
 }
 
 body.light-mode .chatCard:active {
 
     background: #F1F3F5;
-
-    border-color: #D9DEE5;
 }
 
 body.light-mode .avatar img,
@@ -1474,7 +1497,7 @@ body.light-mode .avatarInitial {
 }
 
 body.light-mode .onlineDot {
-    border-color: #fff;
+    border-color: #FFFFFF;
 }
 
 body.light-mode .chatInfo h3 {
@@ -1582,11 +1605,11 @@ body.light-mode.textMode .mode-pill {
     color: #16A34A;
 }
 
-body.light-mode .chatMeta {
+body.light-mode .chatTimeRow {
     color: #8696A0;
 }
 
-body.light-mode .chatCard.unread .chatMeta {
+body.light-mode .chatCard.unread .chatTimeRow {
     color: #00A884;
 }
 
@@ -1657,7 +1680,7 @@ body.textMode .bottomNav button.active{
     #chatList {
         height: auto;
         overflow: visible;
-        padding: 2px max(24px, calc((100% - 880px) / 2)) 80px;
+        padding: 0 max(24px, calc((100% - 880px) / 2)) 80px;
     }
 
     .chatSectionTitle,
@@ -1669,12 +1692,14 @@ body.textMode .bottomNav button.active{
     }
 
     .chatSwipeItem {
-        margin-bottom: 6px;
+        margin-bottom: 0;
     }
 
     .chatCard {
         max-width: 880px;
-        margin: 0 auto 6px;
+        height: 68px;
+        min-height: 68px;
+        margin: 0 auto;
         padding: 10px 12px;
     }
 
@@ -1686,8 +1711,8 @@ body.textMode .bottomNav button.active{
     .avatar,
     .avatar img,
     .avatarInitial {
-        width: 50px;
-        height: 50px;
+        width: 48px;
+        height: 48px;
     }
 
     .onlineAvatarWrap,
@@ -1819,7 +1844,7 @@ body.landscape-layout .homeSidebar .homeScrollArea {
 body.landscape-layout .homeSidebar #chatList {
     height: auto;
     overflow: visible;
-    padding: 4px 10px 18px;
+    padding: 0 0 18px;
 }
 
 body.landscape-layout .homeSidebar .chatSectionTitle,
@@ -1830,8 +1855,9 @@ body.landscape-layout .homeSidebar .archivedToggleBtn {
 
 body.landscape-layout .homeSidebar .chatCard {
     max-width: none;
-    min-height: 62px;
-    padding: 9px 10px;
+    height: 64px;
+    min-height: 64px;
+    padding: 8px 10px;
 }
 
 body.landscape-layout .homeSidebar .avatar,

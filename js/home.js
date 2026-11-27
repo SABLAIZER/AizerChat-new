@@ -301,7 +301,7 @@ function buildChatPreviewHTML(chat) {
     const ticksHtml = renderMessageTicksHTML(chat);
     const isMine = Boolean(chat.lastMessageSenderId && chat.lastMessageSenderId === currentUser?.uid);
     const youPrefix = isMine ? `<span class="youPrefix">You: </span>` : "";
-    return `${ticksHtml}<span class="chatPreviewText">${youPrefix}${escapeHTML(cleanText)}</span>`;
+    return `<span class="chatPreviewText">${youPrefix}${escapeHTML(cleanText)}</span>${ticksHtml}`;
 }
 
 function setOnlineMiniMode(mini) {
@@ -577,6 +577,7 @@ function closeOpenSwipe(exceptWrapper = null) {
             card.style.transition = "transform .22s ease";
             card.style.transform = "translateX(0px)";
         }
+        openSwipeWrapper.classList.remove("reveal-left", "reveal-right");
         openSwipeWrapper.dataset.swipeOffset = "0";
         openSwipeWrapper = null;
     }
@@ -636,6 +637,8 @@ function attachChatGestures(wrapper, card, chat) {
         if (swiping) {
             const raw = baseOffset + dx;
             currentOffset = Math.max(-138, Math.min(138, raw));
+            wrapper.classList.toggle("reveal-left", currentOffset > 2);
+            wrapper.classList.toggle("reveal-right", currentOffset < -2);
             card.style.transition = "none";
             card.style.transform = `translateX(${currentOffset}px)`;
         }
@@ -653,6 +656,8 @@ function attachChatGestures(wrapper, card, chat) {
         }
         card.style.transition = "transform .22s ease";
         card.style.transform = `translateX(${snapped}px)`;
+        wrapper.classList.toggle("reveal-left", snapped > 0);
+        wrapper.classList.toggle("reveal-right", snapped < 0);
         wrapper.dataset.swipeOffset = String(snapped);
         openSwipeWrapper = snapped !== 0 ? wrapper : null;
     };
@@ -676,6 +681,7 @@ function attachChatGestures(wrapper, card, chat) {
             closeOpenSwipe();
             card.style.transition = "transform .22s ease";
             card.style.transform = "translateX(0px)";
+            wrapper.classList.remove("reveal-left", "reveal-right");
             wrapper.dataset.swipeOffset = "0";
             return;
         }
@@ -734,17 +740,18 @@ function buildSwipeChatItem(chat) {
         </div>
 
         <div class="chatInfo">
-            <h3><span class="chatTitleName">${escapeHTML(chat.name)}</span>${adminBadge}${onlineInsideTag}</h3>
-            <p class="chatPreviewLine">${buildChatPreviewHTML(chat)}</p>
-        </div>
-
-        <div class="chatMeta">
-            <div class="chatTimeRow">${pinIcon}${muteIcon}<span>${escapeHTML(chat.time || "")}</span></div>
-            ${
-                isUnread
-                    ? `<div class="badge">${Number(chat.unread)}</div>`
-                    : ""
-            }
+            <div class="chatTopRow">
+                <h3><span class="chatTitleName">${escapeHTML(chat.name)}</span>${adminBadge}${onlineInsideTag}</h3>
+                <div class="chatTimeRow">${pinIcon}${muteIcon}<span>${escapeHTML(chat.time || "")}</span></div>
+            </div>
+            <div class="chatBottomRow">
+                <p class="chatPreviewLine">${buildChatPreviewHTML(chat)}</p>
+                ${
+                    isUnread
+                        ? `<div class="badge">${Number(chat.unread)}</div>`
+                        : ""
+                }
+            </div>
         </div>
     `;
 
