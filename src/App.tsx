@@ -319,8 +319,12 @@ export default function App() {
 
   const [wallpaper, setWallpaper] = useState<WallpaperConfig>(() => readStoredWallpaper());
   const [wallpaperModalOpen, setWallpaperModalOpen] = useState(false);
+  const [pendingNewMessages, setPendingNewMessages] = useState(0);
 
+  const messagesContainerRef = useRef<HTMLElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const prevMessagesCountRef = useRef<number>(INITIAL_MESSAGES.length);
+  const isNearBottomRef = useRef<boolean>(true);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const callDropdownRef = useRef<HTMLDivElement | null>(null);
   const attachMenuRef = useRef<HTMLDivElement | null>(null);
@@ -343,10 +347,39 @@ export default function App() {
     };
   }, []);
 
-  // Scroll to bottom when messages change
-  useEffect(() => {
+  const handleMessagesScroll = () => {
+    const container = messagesContainerRef.current;
+    if (!container) return;
+    const distance = container.scrollHeight - container.scrollTop - container.clientHeight;
+    const nearBottom = distance <= 80;
+    isNearBottomRef.current = nearBottom;
+    if (nearBottom) {
+      setPendingNewMessages(0);
+    }
+  };
+
+  const scrollToLatestMessages = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length]);
+    isNearBottomRef.current = true;
+    setPendingNewMessages(0);
+  };
+
+  // Scroll to bottom only when near bottom or sending own message; otherwise show New Messages FAB
+  useEffect(() => {
+    const prevCount = prevMessagesCountRef.current;
+    const addedCount = messages.length - prevCount;
+    prevMessagesCountRef.current = messages.length;
+
+    if (addedCount <= 0) return;
+
+    const latest = messages[messages.length - 1];
+    if (latest?.sender === 'me' || isNearBottomRef.current) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+      setPendingNewMessages(0);
+    } else {
+      setPendingNewMessages((prev) => prev + addedCount);
+    }
+  }, [messages]);
 
   // Auto-resize expanding message textarea
   useEffect(() => {
@@ -868,7 +901,11 @@ export default function App() {
             }`}
             style={wallpaperBgStyle}
           />
-          <main className="relative z-10 flex-1 overflow-y-auto no-scrollbar p-[15px] flex flex-col gap-[4px] bg-transparent">
+          <main
+            ref={messagesContainerRef}
+            onScroll={handleMessagesScroll}
+            className="relative z-10 flex-1 overflow-y-auto no-scrollbar p-[15px] flex flex-col gap-[4px] bg-transparent"
+          >
             <div className="self-center my-2 text-[11px] font-medium text-[#8E9BA3]">Today</div>
 
           {messages.map((msg) => {
@@ -1064,6 +1101,25 @@ export default function App() {
           })}
             <div ref={messagesEndRef} />
           </main>
+
+          {pendingNewMessages > 0 && (
+            <button
+              type="button"
+              onClick={scrollToLatestMessages}
+              aria-label="Scroll to new messages"
+              className="absolute right-3.5 bottom-3.5 z-20 inline-flex items-center gap-1.5 h-[38px] pl-2.5 pr-3.5 rounded-full bg-[#141C23]/95 backdrop-blur-md border border-white/15 text-white text-[12.5px] font-semibold shadow-[0_8px_24px_rgba(0,0,0,0.42)] hover:bg-[#1C2731] active:scale-95 transition cursor-pointer"
+            >
+              <span
+                className={`min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold leading-5 text-center tabular-nums ${
+                  sendMode === 'text' ? 'bg-[#25D366] text-[#07131A]' : 'bg-[#2A7FFF] text-white'
+                }`}
+              >
+                {pendingNewMessages > 99 ? '99+' : pendingNewMessages}
+              </span>
+              <span className="whitespace-nowrap">New Messages</span>
+              <ChevronDown className="w-3.5 h-3.5 opacity-90" />
+            </button>
+          )}
         </div>
 
         {/* REPLY PREVIEW BAR */}

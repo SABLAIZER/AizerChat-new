@@ -42,6 +42,8 @@ import {
 // ELEMENTS
 // =========================================================
 const messagesEl = document.getElementById("messages");
+const newMessagesFab = document.getElementById("newMessagesFab");
+const newMessagesFabCount = document.getElementById("newMessagesFabCount");
 const messageInput = document.getElementById("messageInput");
 const sendBtn = document.getElementById("sendBtn");
 const backBtn = document.getElementById("backBtn");
@@ -145,6 +147,10 @@ let callSpeaker = false;
 
 let messagesUnsub = null;
 let chatDocUnsub = null;
+
+let pendingNewMessagesCount = 0;
+let hasInitialMessagesLoaded = false;
+let knownMessageIds = new Set();
 
 // =========================================================
 // HELPERS
@@ -412,11 +418,60 @@ function syncPartnerUI() {
     if (profileStatus) profileStatus.textContent = statusText;
 }
 
+function isMessagesNearBottom(threshold = 80) {
+    if (!messagesEl) return true;
+    const distance = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight;
+    return distance <= threshold;
+}
+
+function updateNewMessagesFab() {
+    if (!newMessagesFab) return;
+    const shouldShow = pendingNewMessagesCount > 0 && !isMessagesNearBottom();
+    if (shouldShow) {
+        if (newMessagesFabCount) {
+            newMessagesFabCount.textContent = pendingNewMessagesCount > 99 ? "99+" : String(pendingNewMessagesCount);
+        }
+        newMessagesFab.hidden = false;
+        requestAnimationFrame(() => newMessagesFab.classList.add("show"));
+    } else {
+        newMessagesFab.classList.remove("show");
+        newMessagesFab.hidden = true;
+    }
+}
+
+function scrollMessagesToBottom(smooth = true) {
+    if (!messagesEl) return;
+    messagesEl.scrollTo({
+        top: messagesEl.scrollHeight,
+        behavior: smooth ? "smooth" : "auto"
+    });
+    pendingNewMessagesCount = 0;
+    updateNewMessagesFab();
+}
+
+if (messagesEl) {
+    messagesEl.addEventListener("scroll", () => {
+        if (isMessagesNearBottom()) {
+            if (pendingNewMessagesCount !== 0) {
+                pendingNewMessagesCount = 0;
+            }
+            updateNewMessagesFab();
+        }
+    });
+}
+
+if (newMessagesFab) {
+    newMessagesFab.addEventListener("click", () => {
+        scrollMessagesToBottom(true);
+    });
+}
+
 // =========================================================
 // LOAD & RENDER MESSAGES FROM FIRESTORE
 // =========================================================
-function loadMessages() {
+function loadMessages(options = {}) {
     if (!messagesEl) return;
+    const { autoScroll = true, preserveScroll = null } = options;
 
     messagesEl.innerHTML = "";
 
@@ -581,7 +636,11 @@ function loadMessages() {
         });
     });
 
-    messagesEl.scrollTop = messagesEl.scrollHeight;
+    if (autoScroll) {
+        messagesEl.scrollTop = messagesEl.scrollHeight;
+    } else if (typeof preserveScroll === "number") {
+        messagesEl.scrollTop = preserveScroll;
+    }
     restoreSelection();
 }
 
@@ -2204,6 +2263,11 @@ function subscribeToChat() {
     if (chatDocUnsub) chatDocUnsub();
     if (messagesUnsub) messagesUnsub();
 
+    hasInitialMessagesLoaded = false;
+    knownMessageIds = new Set();
+    pendingNewMessagesCount = 0;
+    updateNewMessagesFab();
+
     syncActiveInChat(true);
 
     const chatRef = doc(db, "chats", chatId);
@@ -2268,8 +2332,29 @@ function subscribeToChat() {
             }
         });
 
+        const wasNearBottom = isMessagesNearBottom();
+        const prevScrollTop = messagesEl ? messagesEl.scrollTop : 0;
+        const newlyArrived = hasInitialMessagesLoaded
+            ? list.filter((m) => !knownMessageIds.has(m.id))
+            : [];
+        const sentNewByMe = newlyArrived.some((m) => isSentByMe(m));
+        const shouldAutoScroll = !hasInitialMessagesLoaded || sentNewByMe || wasNearBottom;
+
+        knownMessageIds = new Set(list.map((m) => m.id));
         chatHistory = list;
-        loadMessages();
+
+        loadMessages({
+            autoScroll: shouldAutoScroll,
+            preserveScroll: shouldAutoScroll ? null : prevScrollTop
+        });
+
+        if (!hasInitialMessagesLoaded || sentNewByMe || wasNearBottom) {
+            pendingNewMessagesCount = 0;
+        } else if (newlyArrived.length > 0) {
+            pendingNewMessagesCount += newlyArrived.length;
+        }
+        hasInitialMessagesLoaded = true;
+        updateNewMessagesFab();
 
         if (toMarkRead.length > 0 || (chatMeta?.unreadCount && chatMeta.unreadCount[currentUser.uid] > 0)) {
             markMessagesRead(toMarkRead);
