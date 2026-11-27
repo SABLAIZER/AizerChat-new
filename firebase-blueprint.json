@@ -65,6 +65,8 @@
         "lastMessageMode": { "type": "string", "enum": ["data", "text"] },
         "lastMessageDelivered": { "type": "boolean" },
         "lastMessageRead": { "type": "boolean" },
+        "typingStatus": { "type": "object" },
+        "activeInChat": { "type": "object" },
         "unreadCount": { "type": "object" },
         "favorite": { "type": "boolean" },
         "group": { "type": "boolean" },

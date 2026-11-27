@@ -231,15 +231,15 @@ body.embedded-chat .chatBackBtn{
 
 .message{
 
-    max-width:78%;
+    max-width:76%;
 
-    padding:8px 11px;
+    padding:7px 11px;
 
-    border-radius:18px;
+    border-radius:12px;
 
-    font-size:15px;
+    font-size:14px;
 
-    line-height:1.4;
+    line-height:1.35;
 
     word-wrap:break-word;
 
@@ -247,41 +247,45 @@ body.embedded-chat .chatBackBtn{
 }
 
 
-.received{
+.received,
+.message.received,
+body.textMode .message.received,
+body.dataMode .message.received,
+body.light-mode .message.received,
+body.light-mode.textMode .message.received,
+body.light-mode.dataMode .message.received{
 
     align-self:flex-start;
 
-    background:var(--card);
+    background:#2A7FFF;
 
-    color:var(--text);
+    color:#FFFFFF;
 
-    border:1px solid var(--line);
+    border:none;
 
-    border-bottom-left-radius:5px;
+    border-bottom-left-radius:4px;
+
+    box-shadow:0 3px 12px rgba(42,127,255,.26);
 }
 
 
-.sent{
+.sent,
+.message.sent{
 
     align-self:flex-end;
 
-    background:var(--primary);
+    background:#134E9E;
 
-    color:#fff;
+    color:#FFFFFF;
 
-    border-bottom-right-radius:5px;
+    border:none;
+
+    border-bottom-right-radius:4px;
 
     box-shadow:
-        0 5px 18px var(--primary-glow);
+        0 3px 12px rgba(19,78,158,.30);
 
-    transition:.25s;
-}
-
-
-.message.sent {
-    background: var(--primary);
-    color: #fff;
-    box-shadow: 0 5px 18px var(--primary-glow);
+    transition:background .2s ease, box-shadow .2s ease;
 }
 
 /* =========================================
@@ -298,25 +302,43 @@ body.embedded-chat .chatBackBtn{
 
     gap:3px;
 
-    margin-top:3px;
+    margin-top:2px;
 
-    font-size:9px;
+    font-size:10px;
+    line-height:1;
 
-    opacity:.75;
+    opacity:1;
 }
 
 
 .messageTime{
 
-    font-size:9px;
+    font-size:10px;
+    line-height:1;
+    color:rgba(255,255,255,.60);
 }
 
 
 .messageTicks{
 
-    font-size:10px;
+    width:11px;
+    height:11px;
 
-    color:rgba(255,255,255,.7);
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+
+    font-size:11px;
+    line-height:1;
+
+    color:rgba(255,255,255,.68);
+}
+
+.messageTicks svg{
+
+    width:11px;
+    height:11px;
+    display:block;
 }
 
 
@@ -514,19 +536,19 @@ body.embedded-chat .chatBackBtn{
 
 #sendBtn{
 
-    width:46px;
-    height:46px;
+    width:44px;
+    height:44px;
 
     flex-shrink:0;
 
     border:none;
     border-radius:50%;
 
-    background:var(--primary);
+    background:#134E9E;
 
     color:white;
 
-    font-size:21px;
+    font-size:20px;
     font-weight:bold;
 
     display:flex;
@@ -536,9 +558,29 @@ body.embedded-chat .chatBackBtn{
     cursor:pointer;
 
     box-shadow:
-        0 0 18px var(--primary-glow);
+        0 0 16px rgba(19,78,158,.42);
 
-    transition:.2s;
+    transition:background .2s ease, box-shadow .2s ease, transform .2s ease;
+}
+
+body.textMode #sendBtn{
+
+    background:#005C4B;
+
+    color:#FFFFFF;
+
+    box-shadow:
+        0 0 16px rgba(0,92,75,.42);
+}
+
+body.dataMode #sendBtn{
+
+    background:#134E9E;
+
+    color:#FFFFFF;
+
+    box-shadow:
+        0 0 16px rgba(19,78,158,.44);
 }
 
 
@@ -616,26 +658,44 @@ body.embedded-chat .chatBackBtn{
 
 
 /* =========================================
-   TEXT MODE
+   TEXT MODE (MY BUBBLES GREEN #005C4B)
 ========================================= */
 
-body.textMode .sent{
+body.textMode .sent,
+body.textMode .message.sent,
+body.textMode .message.sent.dataMessage,
+body.textMode .message.sent.textMessage,
+body.light-mode.textMode .sent,
+body.light-mode.textMode .message.sent,
+body.light-mode.textMode .message.sent.dataMessage,
+body.light-mode.textMode .message.sent.textMessage{
 
-    background:#25D366;
+    background:#005C4B;
 
-    color:#fff;
+    color:#FFFFFF;
+
+    box-shadow:0 3px 12px rgba(0,92,75,.30);
 }
 
 
 /* =========================================
-   DATA MODE
+   DATA MODE (MY BUBBLES DARK BLUE #134E9E)
 ========================================= */
 
-body.dataMode .sent{
+body.dataMode .sent,
+body.dataMode .message.sent,
+body.dataMode .message.sent.dataMessage,
+body.dataMode .message.sent.textMessage,
+body.light-mode.dataMode .sent,
+body.light-mode.dataMode .message.sent,
+body.light-mode.dataMode .message.sent.dataMessage,
+body.light-mode.dataMode .message.sent.textMessage{
 
-    background:#2563EB;
+    background:#134E9E;
 
-    color:#fff;
+    color:#FFFFFF;
+
+    box-shadow:0 3px 12px rgba(19,78,158,.32);
 }
 
 
@@ -671,11 +731,11 @@ body.light-mode .messageBar{
 
 body.light-mode .received{
 
-    background:#fff;
+    background:#2A7FFF;
 
-    color:#111B21;
+    color:#FFFFFF;
 
-    border-color:#E5E7EB;
+    border:none;
 }
 
 
@@ -1109,22 +1169,22 @@ body.light-mode .viewOnceButton {
 .viewOnceButton{
 
     width:150px;
-    min-height:70px;
+    min-height:64px;
 
     border:none;
-    border-radius:16px;
+    border-radius:12px;
 
-    background:rgba(255,255,255,.08);
+    background:rgba(255,255,255,.16);
 
-    color:var(--text);
+    color:#FFFFFF;
 
     display:flex;
     align-items:center;
     justify-content:center;
 
-    gap:10px;
+    gap:8px;
 
-    font-size:15px;
+    font-size:14px;
 
     cursor:pointer;
 
@@ -1140,13 +1200,13 @@ body.light-mode .viewOnceButton {
 
 .viewOnceOpened{
 
-    padding:12px 16px;
+    padding:10px 14px;
 
-    border-radius:15px;
+    border-radius:12px;
 
-    background:var(--card);
+    background:rgba(0,0,0,.18);
 
-    color:var(--sub);
+    color:rgba(255,255,255,.85);
 
     text-align:center;
 
@@ -1530,7 +1590,12 @@ body.light-mode .viewOnceButton {
    LIGHT MODE
 ========================================= */
 body.light-mode .replyInside {
-    background:#EEF1F5;
+    background:rgba(0,0,0,.16);
+    border-left-color:rgba(255,255,255,.85);
+    color:#FFFFFF;
+}
+body.light-mode .replyInside strong {
+    color:#FFFFFF;
 }
 body.light-mode .replyPreview {
     background:#fff;
@@ -1652,13 +1717,15 @@ body.light-mode .forwardContact {
 
     gap:2px;
 
-    padding:6px 8px;
+    padding:5px 8px;
 
-    margin-bottom:6px;
+    margin-bottom:5px;
 
-    border-left:3px solid var(--primary);
+    border-left:3px solid rgba(255,255,255,.85);
 
-    background:rgba(255,255,255,.10);
+    background:rgba(0,0,0,.16);
+
+    color:#FFFFFF;
 
     border-radius:7px;
 
@@ -1671,7 +1738,7 @@ body.light-mode .forwardContact {
 
     font-size:10px;
 
-    color:var(--primary);
+    color:#FFFFFF;
 
 }
 
@@ -1680,7 +1747,7 @@ body.light-mode .forwardContact {
 
     font-size:11px;
 
-    opacity:.8;
+    opacity:.85;
 
     white-space:nowrap;
 
@@ -2403,18 +2470,50 @@ body.light-mode .chatSearchBar button {
 }
 
 /* =========================================================
-   DATA MODE (BLUE) vs SMS/TEXT MODE (GREEN) BUBBLES
+   MODE-REACTIVE MY BUBBLES (TEXT #005C4B / DATA #134E9E)
+   & INCOMING BUBBLES (ALWAYS #2A7FFF)
    ========================================================= */
-.message.sent.dataMessage {
-    background:#2563EB;
-    color:#fff;
-    box-shadow:0 5px 18px rgba(37,99,235,.40);
+.message.received,
+body.textMode .message.received,
+body.dataMode .message.received,
+body.light-mode .message.received,
+body.light-mode.textMode .message.received,
+body.light-mode.dataMode .message.received {
+    background:#2A7FFF;
+    color:#FFFFFF;
+    border:none;
+    box-shadow:0 3px 12px rgba(42,127,255,.26);
 }
 
-.message.sent.textMessage {
-    background:#25D366;
-    color:#fff;
-    box-shadow:0 5px 18px rgba(37,211,102,.40);
+body.textMode .message.sent,
+body.textMode .message.sent.dataMessage,
+body.textMode .message.sent.textMessage,
+body.light-mode.textMode .message.sent,
+body.light-mode.textMode .message.sent.dataMessage,
+body.light-mode.textMode .message.sent.textMessage {
+    background:#005C4B;
+    color:#FFFFFF;
+    box-shadow:0 3px 12px rgba(0,92,75,.30);
+}
+
+body.dataMode .message.sent,
+body.dataMode .message.sent.dataMessage,
+body.dataMode .message.sent.textMessage,
+body.light-mode.dataMode .message.sent,
+body.light-mode.dataMode .message.sent.dataMessage,
+body.light-mode.dataMode .message.sent.textMessage {
+    background:#134E9E;
+    color:#FFFFFF;
+    box-shadow:0 3px 12px rgba(19,78,158,.32);
+}
+
+.message .reactionBadge,
+body.light-mode .message .reactionBadge,
+body.textMode .message .reactionBadge,
+body.dataMode .message .reactionBadge {
+    background:rgba(0,0,0,.18);
+    border-color:rgba(255,255,255,.22);
+    color:#FFFFFF;
 }
 
 .smsQuotaBar {

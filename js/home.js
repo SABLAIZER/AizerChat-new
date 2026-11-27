@@ -211,8 +211,31 @@ function mapChatDocToRow(docSnap) {
         updatedAtMs: Number(data.updatedAtMs || 0),
         lastMessageSenderId: data.lastMessageSenderId || "",
         lastMessageDelivered: data.lastMessageDelivered === true,
-        lastMessageRead: data.lastMessageRead === true
+        lastMessageRead: data.lastMessageRead === true,
+        typingStatus: data.typingStatus || {},
+        activeInChat: data.activeInChat || {}
     };
+}
+
+function isChatPartnerTyping(chat) {
+    const pUid = chat.isAdmin ? "admin" : chat.partnerUid;
+    if (!pUid || !chat.typingStatus) return false;
+    const ts = Number(chat.typingStatus[pUid] || 0);
+    return ts > 0 && (Date.now() - ts) < 6500;
+}
+
+function isChatPartnerInside(chat) {
+    const pUid = chat.isAdmin ? "admin" : chat.partnerUid;
+    if (!pUid || !chat.activeInChat) return false;
+    const ts = Number(chat.activeInChat[pUid] || 0);
+    return ts > 0 && (Date.now() - ts) < 50000;
+}
+
+function normalizePreviewText(rawMessage) {
+    const cleaned = String(rawMessage || "").replace(/\s*\n+\s*/g, " ").trim();
+    if (!cleaned) return "Tap to start chatting";
+    if (cleaned === "🎙️ Voice message") return "🎤 Voice note";
+    return cleaned;
 }
 
 function sortHomeChats(chats) {
@@ -262,12 +285,23 @@ function renderMessageTicksHTML(chat) {
         return "";
     }
     if (chat.lastMessageRead) {
-        return `<span class="listTick read" title="Read">✓✓</span>`;
+        return `<span class="listTick read" title="Seen" aria-label="Seen"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8.5l3 3 6-6"/><path d="M5.8 11.5l1.2 1 7.2-7"/></svg></span>`;
     }
     if (chat.lastMessageDelivered) {
-        return `<span class="listTick delivered" title="Delivered">✓✓</span>`;
+        return `<span class="listTick delivered" title="Delivered" aria-label="Delivered"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8.5l3 3 6-6"/><path d="M5.8 11.5l1.2 1 7.2-7"/></svg></span>`;
     }
-    return `<span class="listTick sent" title="Sent">✓</span>`;
+    return `<span class="listTick sent" title="Sent" aria-label="Sent"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.8"/></svg></span>`;
+}
+
+function buildChatPreviewHTML(chat) {
+    if (isChatPartnerTyping(chat)) {
+        return `<span class="typingPreview">typing<span class="typingDots" aria-hidden="true"><span>.</span><span>.</span><span>.</span></span></span>`;
+    }
+    const cleanText = normalizePreviewText(chat.message);
+    const ticksHtml = renderMessageTicksHTML(chat);
+    const isMine = Boolean(chat.lastMessageSenderId && chat.lastMessageSenderId === currentUser?.uid);
+    const youPrefix = isMine ? `<span class="youPrefix">You: </span>` : "";
+    return `${ticksHtml}<span class="chatPreviewText">${youPrefix}${escapeHTML(cleanText)}</span>`;
 }
 
 function setOnlineMiniMode(mini) {
@@ -671,13 +705,20 @@ function buildSwipeChatItem(chat) {
         <button type="button" class="swipeActionBtn delete">Delete</button>
     `;
 
+    const isUnread = Number(chat.unread) > 0;
+    const typingNow = isChatPartnerTyping(chat);
+    const insideNow = !typingNow && isChatPartnerInside(chat);
+
     const card = document.createElement("div");
-    card.className = "chatCard";
+    card.className = isUnread ? "chatCard unread" : "chatCard";
     card.dataset.chatId = chat.id;
     card.dataset.chatName = chat.name;
 
     const adminBadge = chat.isAdmin
         ? `<span class="adminBadge">ADMIN</span>`
+        : "";
+    const onlineInsideTag = insideNow
+        ? `<span class="insideChatTag"><span class="insideDot"></span>Online</span>`
         : "";
     const pinIcon = chat.pinned
         ? `<span class="pinMiniIcon" title="Pinned">📌</span>`
@@ -686,8 +727,6 @@ function buildSwipeChatItem(chat) {
         ? `<span class="muteMiniIcon" title="Muted">🔕</span>`
         : "";
 
-    const ticksHtml = renderMessageTicksHTML(chat);
-
     card.innerHTML = `
         <div class="avatar">
             ${buildAvatarHTML(chat.name, chat.image, chat.isAdmin)}
@@ -695,14 +734,14 @@ function buildSwipeChatItem(chat) {
         </div>
 
         <div class="chatInfo">
-            <h3>${escapeHTML(chat.name)}${adminBadge}</h3>
-            <p class="chatPreviewLine">${ticksHtml}<span class="chatPreviewText">${escapeHTML(chat.message || "")}</span></p>
+            <h3><span class="chatTitleName">${escapeHTML(chat.name)}</span>${adminBadge}${onlineInsideTag}</h3>
+            <p class="chatPreviewLine">${buildChatPreviewHTML(chat)}</p>
         </div>
 
         <div class="chatMeta">
             <div class="chatTimeRow">${pinIcon}${muteIcon}<span>${escapeHTML(chat.time || "")}</span></div>
             ${
-                Number(chat.unread) > 0
+                isUnread
                     ? `<div class="badge">${Number(chat.unread)}</div>`
                     : ""
             }
@@ -1188,6 +1227,19 @@ async function initializeHome() {
 
     renderOnlineNowRow();
     subscribeToUserChats();
+
+    const presenceTimer = setInterval(() => {
+        const hasActiveIndicators = homeChats.some((c) => {
+            const pUid = c.isAdmin ? "admin" : c.partnerUid;
+            return (pUid && Number(c.typingStatus?.[pUid] || 0) > 0) ||
+                (pUid && Number(c.activeInChat?.[pUid] || 0) > 0);
+        });
+        if (hasActiveIndicators) {
+            applyHomeSearch();
+        }
+    }, 3000);
+
+    window.addEventListener("pagehide", () => clearInterval(presenceTimer), { once: true });
     window.addEventListener("pageshow", (event) => {
         if (event.persisted && currentUser) {
             subscribeToUserChats();

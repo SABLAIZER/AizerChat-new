@@ -155,10 +155,20 @@ function isTextMode() {
 
 function getMessagePreview(msg) {
     if (!msg) return "";
-    if (msg.type === "audio") return "🎙️ Voice message";
+    if (msg.type === "audio") {
+        const dur = msg.duration || "";
+        return dur ? `🎤 Voice note (${dur})` : "🎤 Voice note";
+    }
     if (msg.type === "image") return "📷 Photo";
+    if (msg.type === "video") return "🎥 Video";
     if (msg.type === "viewOnce") return "👁️ View Once";
-    if (msg.type === "file") return "📄 " + (msg.fileName || "File");
+    if (msg.type === "file") {
+        const fName = String(msg.fileName || "").toLowerCase();
+        if (/\.(mp4|mov|webm|m4v|avi|mkv)$/.test(fName)) {
+            return "🎥 Video";
+        }
+        return "📄 " + (msg.fileName || "File");
+    }
     return msg.text || "";
 }
 
@@ -202,11 +212,11 @@ function createMessageMeta(msg) {
     let ticksHtml = "";
     if (mine) {
         if (msg.read) {
-            ticksHtml = `<span class="messageTicks read" title="Read">✓✓</span>`;
+            ticksHtml = `<span class="messageTicks read" title="Read" aria-label="Read"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8.5l3 3 6-6"/><path d="M5.8 11.5l1.2 1 7.2-7"/></svg></span>`;
         } else if (msg.delivered) {
-            ticksHtml = `<span class="messageTicks" title="Delivered">✓✓</span>`;
+            ticksHtml = `<span class="messageTicks" title="Delivered" aria-label="Delivered"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8.5l3 3 6-6"/><path d="M5.8 11.5l1.2 1 7.2-7"/></svg></span>`;
         } else {
-            ticksHtml = `<span class="messageTicks" title="Sent">✓</span>`;
+            ticksHtml = `<span class="messageTicks" title="Sent" aria-label="Sent"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.8"/></svg></span>`;
         }
     }
     return `
@@ -617,6 +627,7 @@ async function persistMessageToChat(targetChatId, payload, recipientUid) {
         lastMessageMode: docPayload.mode || "data",
         lastMessageDelivered: isAdminChat,
         lastMessageRead: false,
+        [`typingStatus.${currentUser.uid}`]: 0,
         updatedAt: serverTimestamp(),
         updatedAtMs: now
     };
@@ -640,6 +651,11 @@ async function maybeSendAdminAutoReply(userText) {
         reply = `To add a friend, tap "+ Add Friend" on Chats and enter their @username or Serial Code (like ${currentUser.serialCode}).`;
     }
 
+    // Broadcast Admin typing indicator before reply arrives
+    updateDoc(doc(db, "chats", chatId), {
+        [`typingStatus.admin`]: Date.now()
+    }).catch(() => {});
+
     setTimeout(async () => {
         const now = Date.now();
         await addDoc(collection(db, "chats", chatId, "messages"), {
@@ -661,10 +677,11 @@ async function maybeSendAdminAutoReply(userText) {
             lastMessageSenderId: "admin",
             lastMessageDelivered: true,
             lastMessageRead: true,
+            [`typingStatus.admin`]: 0,
             updatedAt: serverTimestamp(),
             updatedAtMs: now
         });
-    }, 600);
+    }, 1100);
 }
 
 // =========================================================
@@ -772,6 +789,19 @@ function updateSendButton() {
     }
 }
 
+let typingIdleTimer = null;
+let lastTypingSentMs = 0;
+
+function publishTypingState(active) {
+    if (!currentUser?.uid || !chatId) return;
+    const now = Date.now();
+    if (active && now - lastTypingSentMs < 1800) return;
+    lastTypingSentMs = active ? now : 0;
+    updateDoc(doc(db, "chats", chatId), {
+        [`typingStatus.${currentUser.uid}`]: active ? now : 0
+    }).catch(() => {});
+}
+
 if (messageInput) {
     messageInput.addEventListener("input", function () {
         this.style.height = "42px";
@@ -779,6 +809,20 @@ if (messageInput) {
         this.style.overflowY = this.scrollHeight > 180 ? "auto" : "hidden";
         if (chatId) localStorage.setItem("draft_" + chatId, this.value);
         updateSendButton();
+
+        if (this.value.trim()) {
+            publishTypingState(true);
+            clearTimeout(typingIdleTimer);
+            typingIdleTimer = setTimeout(() => publishTypingState(false), 3200);
+        } else {
+            clearTimeout(typingIdleTimer);
+            publishTypingState(false);
+        }
+    });
+
+    messageInput.addEventListener("blur", () => {
+        clearTimeout(typingIdleTimer);
+        publishTypingState(false);
     });
 
     messageInput.addEventListener("keydown", function (e) {
@@ -1856,35 +1900,52 @@ async function markMessagesRead(docsToMark) {
     updateDoc(doc(db, "chats", chatId), chatReadUpdate).catch(() => {});
 }
 
+function syncActiveInChat(inside) {
+    if (!currentUser?.uid || !chatId) return;
+    updateDoc(doc(db, "chats", chatId), {
+        [`activeInChat.${currentUser.uid}`]: inside ? Date.now() : 0,
+        ...(inside ? {} : { [`typingStatus.${currentUser.uid}`]: 0 })
+    }).catch(() => {});
+}
+
 function subscribeToChat() {
     if (chatDocUnsub) chatDocUnsub();
     if (messagesUnsub) messagesUnsub();
+
+    syncActiveInChat(true);
 
     const chatRef = doc(db, "chats", chatId);
     chatDocUnsub = registerSnapshotCleanup(onSnapshot(chatRef, (snap) => {
         if (!snap.exists()) return;
         chatMeta = snap.data();
 
+        const now = Date.now();
         if (chatMeta.isAdmin) {
             const adminInfo = chatMeta.participantInfo?.admin || {};
+            const adminTypingMs = Number(chatMeta.typingStatus?.admin || 0);
+            const isAdminTyping = adminTypingMs > 0 && (now - adminTypingMs) < 6500;
             partnerInfo = {
                 uid: "admin",
                 name: adminInfo.name || ADMIN_CHAT_NAME,
                 username: adminInfo.username || ADMIN_USERNAME,
                 serialCode: adminInfo.serialCode || "AIZER-0001",
                 photo: adminInfo.photo || ADMIN_PHOTO,
-                status: "Official Admin • Always here"
+                status: isAdminTyping ? "typing..." : "Official Admin • Always here"
             };
         } else {
             const pUid = (chatMeta.participants || []).find((id) => id !== currentUser.uid) || "";
             const pInfo = (chatMeta.participantInfo && chatMeta.participantInfo[pUid]) || {};
+            const pTypingMs = Number((chatMeta.typingStatus && chatMeta.typingStatus[pUid]) || 0);
+            const pActiveMs = Number((chatMeta.activeInChat && chatMeta.activeInChat[pUid]) || 0);
+            const isPartnerTyping = pTypingMs > 0 && (now - pTypingMs) < 6500;
+            const isPartnerInside = pActiveMs > 0 && (now - pActiveMs) < 50000;
             partnerInfo = {
                 uid: pUid,
                 name: pInfo.name || pInfo.username || "AizerChat User",
                 username: pInfo.username || "",
                 serialCode: pInfo.serialCode || "",
                 photo: pInfo.photo || `https://ui-avatars.com/api/?name=${encodeURIComponent(pInfo.name || "User")}&background=2563EB&color=fff`,
-                status: "Online"
+                status: isPartnerTyping ? "typing..." : (isPartnerInside ? "Online • Inside chat" : "Online")
             };
         }
         syncPartnerUI();
@@ -1991,6 +2052,11 @@ async function initChat() {
             syncPartnerUI();
             refreshSmsQuotaUI();
         }
+    });
+
+    window.addEventListener("pagehide", () => syncActiveInChat(false));
+    document.addEventListener("visibilitychange", () => {
+        syncActiveInChat(document.visibilityState === "visible");
     });
 
     subscribeToChat();
