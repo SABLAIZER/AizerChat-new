@@ -585,28 +585,78 @@ export async function buySmsBundle(uid) {
     return getSmsQuota(uid);
 }
 
-export async function compressImageFile(file, maxSize = 900, quality = 0.72) {
+async function decodeImageSource(file) {
+    if (typeof createImageBitmap === "function") {
+        try {
+            return await createImageBitmap(file);
+        } catch {
+            // Fall through to FileReader + Image
+        }
+    }
     return new Promise((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = (e) => {
-            const img = new Image();
-            img.onload = () => {
-                const scale = Math.min(1, maxSize / Math.max(img.width, img.height));
-                const canvas = document.createElement("canvas");
-                canvas.width = Math.max(1, Math.round(img.width * scale));
-                canvas.height = Math.max(1, Math.round(img.height * scale));
-                const ctx = canvas.getContext("2d");
-                if (!ctx) {
-                    reject(new Error("Canvas unavailable"));
-                    return;
-                }
-                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-                resolve(canvas.toDataURL("image/jpeg", quality));
-            };
-            img.onerror = () => reject(new Error("Invalid image"));
-            img.src = e.target.result;
+        const objectUrl = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+            URL.revokeObjectURL(objectUrl);
+            resolve(img);
         };
-        reader.onerror = () => reject(new Error("Could not read file"));
-        reader.readAsDataURL(file);
+        img.onerror = () => {
+            URL.revokeObjectURL(objectUrl);
+            reject(new Error("Invalid image"));
+        };
+        img.src = objectUrl;
     });
+}
+
+export async function compressImageToBlob(file, maxSize = 1440, quality = 0.8) {
+    const source = await decodeImageSource(file);
+    try {
+        const srcW = source.width || 1;
+        const srcH = source.height || 1;
+        const scale = Math.min(1, maxSize / Math.max(srcW, srcH));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(srcW * scale));
+        canvas.height = Math.max(1, Math.round(srcH * scale));
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+            throw new Error("Canvas unavailable");
+        }
+        ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+
+        const blob = await new Promise((resolve) => {
+            canvas.toBlob((b) => resolve(b), "image/jpeg", quality);
+        });
+        if (blob) return blob;
+
+        // Fallback if canvas.toBlob returns null
+        const dataUrl = canvas.toDataURL("image/jpeg", quality);
+        const res = await fetch(dataUrl);
+        return await res.blob();
+    } finally {
+        if (typeof source?.close === "function") {
+            source.close();
+        }
+    }
+}
+
+export async function compressImageFile(file, maxSize = 900, quality = 0.72) {
+    const source = await decodeImageSource(file);
+    try {
+        const srcW = source.width || 1;
+        const srcH = source.height || 1;
+        const scale = Math.min(1, maxSize / Math.max(srcW, srcH));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(srcW * scale));
+        canvas.height = Math.max(1, Math.round(srcH * scale));
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+            throw new Error("Canvas unavailable");
+        }
+        ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+        return canvas.toDataURL("image/jpeg", quality);
+    } finally {
+        if (typeof source?.close === "function") {
+            source.close();
+        }
+    }
 }

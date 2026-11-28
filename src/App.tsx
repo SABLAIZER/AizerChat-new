@@ -220,6 +220,9 @@ function extractReactVideoMeta(file: File): Promise<ReactVideoMeta> {
     video.muted = true;
     video.playsInline = true;
 
+    let settled = false;
+    let timeoutId = 0;
+
     const done = (
       duration: string,
       durationSec: number,
@@ -227,19 +230,28 @@ function extractReactVideoMeta(file: File): Promise<ReactVideoMeta> {
       height: number,
       thumbUrl?: string
     ) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeoutId);
+      URL.revokeObjectURL(objectUrl);
       resolve({ duration, durationSec, width, height, thumbUrl });
     };
+
+    timeoutId = window.setTimeout(() => {
+      const dur = Number.isFinite(video.duration) ? video.duration : 0;
+      done(formatVideoDuration(dur), dur, video.videoWidth || 0, video.videoHeight || 0);
+    }, 1800);
 
     video.onloadedmetadata = () => {
       const durationSec = Number.isFinite(video.duration) ? video.duration : 0;
       const duration = formatVideoDuration(durationSec);
       const rawW = video.videoWidth || 320;
       const rawH = video.videoHeight || 240;
-      const seekTo = Math.min(0.4, Math.max(0, durationSec / 3));
+      const seekTo = Math.min(0.15, Math.max(0, durationSec / 4));
       video.currentTime = seekTo;
       video.onseeked = () => {
         try {
-          const maxDim = 420;
+          const maxDim = 320;
           const scale = Math.min(1, maxDim / Math.max(rawW, rawH));
           const canvas = document.createElement('canvas');
           canvas.width = Math.max(1, Math.round(rawW * scale));
@@ -247,21 +259,18 @@ function extractReactVideoMeta(file: File): Promise<ReactVideoMeta> {
           const ctx = canvas.getContext('2d');
           if (ctx) {
             ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-            const thumbUrl = canvas.toDataURL('image/jpeg', 0.72);
-            URL.revokeObjectURL(objectUrl);
+            const thumbUrl = canvas.toDataURL('image/jpeg', 0.6);
             done(duration, durationSec, rawW, rawH, thumbUrl);
             return;
           }
         } catch {
           // Ignore canvas errors
         }
-        URL.revokeObjectURL(objectUrl);
         done(duration, durationSec, rawW, rawH);
       };
     };
 
     video.onerror = () => {
-      URL.revokeObjectURL(objectUrl);
       done('0:00', 0, 0, 0);
     };
     video.src = objectUrl;
@@ -276,7 +285,7 @@ async function compressReactVideoFile(
   const durationSec = Math.max(1, meta.durationSec || 0);
   const maxByMin = Math.min(
     TARGET_COMPRESSED_VIDEO_BYTES,
-    Math.max(2 * 1024 * 1024, (durationSec / 60) * MAX_VIDEO_BYTES_PER_MINUTE)
+    Math.max(4 * 1024 * 1024, (durationSec / 60) * MAX_VIDEO_BYTES_PER_MINUTE)
   );
   const needsResize = Math.max(meta.width, meta.height) > 1280 || Math.min(meta.width, meta.height) > 720;
   const needsShrink = file.size > maxByMin || file.size > TARGET_COMPRESSED_VIDEO_BYTES;
@@ -389,7 +398,7 @@ async function compressReactVideoFile(
           ctx.drawImage(video, 0, 0, outW, outH);
           if (recorder.state !== 'inactive') recorder.stop();
         };
-        recorder.start(250);
+        recorder.start(1000);
         await video.play();
         tick();
       } catch {
@@ -936,6 +945,29 @@ export default function App() {
     if (hasVideos) {
       let cumulativeVideoBytes = 0;
       const total = pendingSnapshot.items.length;
+      const compressionJobs = new Map<number, Promise<Blob>>();
+      const getCompressionJob = (idx: number, reportProgress: boolean): Promise<Blob> | null => {
+        if (idx < 0 || idx >= total) return null;
+        const existing = compressionJobs.get(idx);
+        if (existing) return existing;
+        const entry = pendingSnapshot.items[idx];
+        if (entry.kind !== 'video' || !entry.rawFile || !entry.meta) return null;
+        const label = `Sending ${idx + 1}/${total}...`;
+        const job = compressReactVideoFile(
+          entry.rawFile,
+          entry.meta,
+          reportProgress
+            ? (pct) => {
+                setUploadStatus({
+                  label: `${label} Compressing (720p)`,
+                  pct: Math.round(pct * 0.7),
+                });
+              }
+            : undefined
+        );
+        compressionJobs.set(idx, job);
+        return job;
+      };
 
       for (let i = 0; i < total; i += 1) {
         const item = pendingSnapshot.items[i];
@@ -945,12 +977,8 @@ export default function App() {
           setUploadStatus({ label: `${stepLabel} Compressing (720p)`, pct: 10 });
           let compressedBlob: Blob;
           try {
-            compressedBlob = await compressReactVideoFile(item.rawFile, item.meta, (pct) => {
-              setUploadStatus({
-                label: `${stepLabel} Compressing (720p)`,
-                pct: Math.round(pct * 0.7),
-              });
-            });
+            const job = getCompressionJob(i, true);
+            compressedBlob = job ? await job : item.rawFile;
           } catch (err) {
             setUploadStatus(null);
             if (err instanceof Error && err.message === 'VIDEO_TOO_LONG_TRIM') {
@@ -970,6 +998,13 @@ export default function App() {
             return;
           }
           cumulativeVideoBytes += compressedBlob.size;
+
+          for (let nextIdx = i + 1; nextIdx < total; nextIdx += 1) {
+            if (pendingSnapshot.items[nextIdx].kind === 'video') {
+              getCompressionJob(nextIdx, false)?.catch(() => {});
+              break;
+            }
+          }
 
           setUploadStatus({ label: stepLabel, pct: 95 });
           const finalUrl = compressedBlob !== item.rawFile
@@ -1074,8 +1109,7 @@ export default function App() {
       );
       if (mediaFiles.length === 0) return;
 
-      let totalBytes = 0;
-      const items: (MediaItem & { rawFile?: File; meta?: ReactVideoMeta })[] = [];
+      const validFiles: File[] = [];
       for (const f of mediaFiles) {
         if (f.type.startsWith('image/') && f.size > MAX_IMAGE_BYTES) {
           showMediaNotice(`${f.name} exceeds 20 MB image limit.`);
@@ -1085,23 +1119,29 @@ export default function App() {
           showMediaNotice('Video too long, trim?');
           return;
         }
-        totalBytes += f.size;
-        const url = URL.createObjectURL(f);
-        if (f.type.startsWith('video/')) {
-          const meta = await extractReactVideoMeta(f);
-          items.push({
-            kind: 'video',
-            url,
-            thumbUrl: meta.thumbUrl,
-            duration: meta.duration,
-            fileName: f.name,
-            rawFile: f,
-            meta,
-          });
-        } else {
-          items.push({ kind: 'image', url, fileName: f.name, rawFile: f });
-        }
+        validFiles.push(f);
       }
+
+      if (validFiles.length === 0) return;
+      const totalBytes = validFiles.reduce((sum, f) => sum + f.size, 0);
+      const items = await Promise.all(
+        validFiles.map(async (f): Promise<MediaItem & { rawFile?: File; meta?: ReactVideoMeta }> => {
+          const url = URL.createObjectURL(f);
+          if (f.type.startsWith('video/')) {
+            const meta = await extractReactVideoMeta(f);
+            return {
+              kind: 'video',
+              url,
+              thumbUrl: meta.thumbUrl,
+              duration: meta.duration,
+              fileName: f.name,
+              rawFile: f,
+              meta,
+            };
+          }
+          return { kind: 'image', url, fileName: f.name, rawFile: f };
+        })
+      );
 
       if (items.length === 0) return;
       const kb = Math.max(1, Math.round(totalBytes / 1024));

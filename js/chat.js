@@ -11,6 +11,7 @@ import {
     doc,
     getDoc,
     getDocs,
+    setDoc,
     addDoc,
     updateDoc,
     deleteDoc,
@@ -33,7 +34,7 @@ import {
     getSmsQuota,
     consumeSmsCredit,
     buySmsBundle,
-    compressImageFile,
+    compressImageToBlob,
     ADMIN_CHAT_NAME,
     ADMIN_USERNAME,
     ADMIN_PHOTO
@@ -173,6 +174,7 @@ let chatDocUnsub = null;
 let pendingNewMessagesCount = 0;
 let hasInitialMessagesLoaded = false;
 let knownMessageIds = new Set();
+const pendingOptimisticMessages = new Map();
 
 // =========================================================
 // HELPERS
@@ -320,14 +322,19 @@ function createReactionDisplay(msg) {
 // =========================================================
 // SMS QUOTA & MODE ENFORCEMENT
 // =========================================================
+function applySmsQuotaUI(quota) {
+    if (!quota || !smsQuotaText) return;
+    smsQuotaText.textContent = `🟢 SMS Mode: ${quota.freeRemaining}/10 free today • ${quota.paidBalance} paid SMS`;
+    if (smsModalDesc) {
+        smsModalDesc.textContent = `Free today: ${quota.freeRemaining}/10 • Paid SMS balance: ${quota.paidBalance}. Top up: 1 cedi = 30 SMS.`;
+    }
+}
+
 async function refreshSmsQuotaUI() {
     if (!currentUser || !smsQuotaText) return;
     try {
         const quota = await getSmsQuota(currentUser.uid);
-        smsQuotaText.textContent = `🟢 SMS Mode: ${quota.freeRemaining}/10 free today • ${quota.paidBalance} paid SMS`;
-        if (smsModalDesc) {
-            smsModalDesc.textContent = `Free today: ${quota.freeRemaining}/10 • Paid SMS balance: ${quota.paidBalance}. Top up: 1 cedi = 30 SMS.`;
-        }
+        applySmsQuotaUI(quota);
     } catch {
         // Ignore silent quota refresh errors
     }
@@ -793,6 +800,7 @@ async function persistMessageToChat(targetChatId, payload, recipientUid) {
         ? payload.mode
         : (isTextMode() ? "text" : "data");
     const isAdminChat = targetChatId === getAdminChatId(currentUser.uid);
+    const msgRef = doc(collection(db, "chats", targetChatId, "messages"));
     const docPayload = {
         ...payload,
         mode: resolvedMode,
@@ -806,8 +814,6 @@ async function persistMessageToChat(targetChatId, payload, recipientUid) {
         createdAt: serverTimestamp(),
         createdAtMs: now
     };
-
-    await addDoc(collection(db, "chats", targetChatId, "messages"), docPayload);
 
     const chatUpdate = {
         lastMessage: getMessagePreview(docPayload),
@@ -825,7 +831,37 @@ async function persistMessageToChat(targetChatId, payload, recipientUid) {
         chatUpdate[`unreadCount.${recipientUid}`] = increment(1);
     }
 
-    await updateDoc(doc(db, "chats", targetChatId), chatUpdate);
+    const showOptimistic = targetChatId === chatId;
+    if (showOptimistic) {
+        const localMsg = {
+            ...docPayload,
+            id: msgRef.id,
+            createdAtMs: now
+        };
+        pendingOptimisticMessages.set(msgRef.id, { chatId: targetChatId, msg: localMsg, addedAt: now });
+        knownMessageIds.add(msgRef.id);
+        if (!chatHistory.some((m) => m.id === msgRef.id)) {
+            chatHistory = [...chatHistory, localMsg];
+            loadMessages({ autoScroll: true });
+        }
+        pendingNewMessagesCount = 0;
+        updateNewMessagesFab();
+    }
+
+    try {
+        await Promise.all([
+            setDoc(msgRef, docPayload),
+            updateDoc(doc(db, "chats", targetChatId), chatUpdate)
+        ]);
+    } catch (err) {
+        if (showOptimistic) {
+            pendingOptimisticMessages.delete(msgRef.id);
+            knownMessageIds.delete(msgRef.id);
+            chatHistory = chatHistory.filter((m) => m.id !== msgRef.id);
+            loadMessages({ autoScroll: false });
+        }
+        throw err;
+    }
 }
 
 async function maybeSendAdminAutoReply(userText) {
@@ -847,29 +883,31 @@ async function maybeSendAdminAutoReply(userText) {
 
     setTimeout(async () => {
         const now = Date.now();
-        await addDoc(collection(db, "chats", chatId, "messages"), {
-            senderId: "admin",
-            senderName: ADMIN_CHAT_NAME,
-            type: "text",
-            text: reply,
-            mode: "data",
-            time: formatTimeShort(now),
-            date: getDateLabelFromMs(now),
-            delivered: true,
-            read: true,
-            createdAt: serverTimestamp(),
-            createdAtMs: now
-        });
-        await updateDoc(doc(db, "chats", chatId), {
-            lastMessage: reply,
-            lastMessageTime: formatTimeShort(now),
-            lastMessageSenderId: "admin",
-            lastMessageDelivered: true,
-            lastMessageRead: true,
-            [`typingStatus.admin`]: 0,
-            updatedAt: serverTimestamp(),
-            updatedAtMs: now
-        });
+        await Promise.all([
+            addDoc(collection(db, "chats", chatId, "messages"), {
+                senderId: "admin",
+                senderName: ADMIN_CHAT_NAME,
+                type: "text",
+                text: reply,
+                mode: "data",
+                time: formatTimeShort(now),
+                date: getDateLabelFromMs(now),
+                delivered: true,
+                read: true,
+                createdAt: serverTimestamp(),
+                createdAtMs: now
+            }),
+            updateDoc(doc(db, "chats", chatId), {
+                lastMessage: reply,
+                lastMessageTime: formatTimeShort(now),
+                lastMessageSenderId: "admin",
+                lastMessageDelivered: true,
+                lastMessageRead: true,
+                [`typingStatus.admin`]: 0,
+                updatedAt: serverTimestamp(),
+                updatedAtMs: now
+            })
+        ]);
     }, 1100);
 }
 
@@ -890,7 +928,7 @@ async function sendMessage() {
         }
         try {
             const credit = await consumeSmsCredit(currentUser.uid);
-            await refreshSmsQuotaUI();
+            applySmsQuotaUI(credit);
             if (!credit.ok) {
                 openSmsTopupModal("Daily 10 free SMS used! Top up 1 cedi = 30 SMS to keep texting in SMS Mode.");
                 return;
@@ -1939,7 +1977,13 @@ function extractVideoMetaAndThumb(file) {
         video.muted = true;
         video.playsInline = true;
 
+        let settled = false;
+        let timeoutId = 0;
+
         const finish = (durationStr, durationSec, width, height, thumbUrl) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timeoutId);
             URL.revokeObjectURL(objectUrl);
             resolve({
                 duration: durationStr,
@@ -1950,16 +1994,21 @@ function extractVideoMetaAndThumb(file) {
             });
         };
 
+        timeoutId = setTimeout(() => {
+            const dur = Number.isFinite(video.duration) ? video.duration : 0;
+            finish(formatVideoDurationSec(dur), dur, video.videoWidth || 0, video.videoHeight || 0, "");
+        }, 1800);
+
         video.onloadedmetadata = () => {
             const durationSec = Number.isFinite(video.duration) ? video.duration : 0;
             const durationStr = formatVideoDurationSec(durationSec);
             const rawW = video.videoWidth || 320;
             const rawH = video.videoHeight || 240;
-            const seekTo = Math.min(0.4, Math.max(0, durationSec / 3));
+            const seekTo = Math.min(0.15, Math.max(0, durationSec / 4));
             video.currentTime = seekTo;
             video.onseeked = () => {
                 try {
-                    const maxDim = 480;
+                    const maxDim = 320;
                     const scale = Math.min(1, maxDim / Math.max(rawW, rawH));
                     const w = Math.max(1, Math.round(rawW * scale));
                     const h = Math.max(1, Math.round(rawH * scale));
@@ -1969,7 +2018,7 @@ function extractVideoMetaAndThumb(file) {
                     const ctx = canvas.getContext("2d");
                     if (ctx) {
                         ctx.drawImage(video, 0, 0, w, h);
-                        finish(durationStr, durationSec, rawW, rawH, canvas.toDataURL("image/jpeg", 0.7));
+                        finish(durationStr, durationSec, rawW, rawH, canvas.toDataURL("image/jpeg", 0.6));
                         return;
                     }
                 } catch {
@@ -1989,9 +2038,10 @@ async function compressVideoFile(file, meta, onCompressProgress) {
     const srcW = Number(meta?.width || 0);
     const srcH = Number(meta?.height || 0);
 
+    // 4 MB floor avoids slow 1x re-encoding on short 1-10s clips while keeping >15 MB/min & 50 MB caps for longer videos
     const maxBytesByDuration = Math.min(
         TARGET_COMPRESSED_VIDEO_BYTES,
-        Math.max(2 * 1024 * 1024, (durationSec / 60) * MAX_VIDEO_BYTES_PER_MINUTE)
+        Math.max(4 * 1024 * 1024, (durationSec / 60) * MAX_VIDEO_BYTES_PER_MINUTE)
     );
     const exceeds720p = Math.max(srcW, srcH) > 1280 || Math.min(srcW, srcH) > 720;
     const exceedsTargetSize = file.size > maxBytesByDuration || file.size > TARGET_COMPRESSED_VIDEO_BYTES;
@@ -2029,10 +2079,18 @@ async function compressVideoFile(file, meta, onCompressProgress) {
 
             let recorder = null;
             let rafId = 0;
+            let vfcId = 0;
             let settled = false;
 
             const cleanup = () => {
                 cancelAnimationFrame(rafId);
+                if (vfcId && typeof video.cancelVideoFrameCallback === "function") {
+                    try {
+                        video.cancelVideoFrameCallback(vfcId);
+                    } catch {
+                        // Ignore
+                    }
+                }
                 try {
                     video.pause();
                 } catch {
@@ -2115,6 +2173,7 @@ async function compressVideoFile(file, meta, onCompressProgress) {
                         resolve(file);
                     };
 
+                    const useVfc = typeof video.requestVideoFrameCallback === "function";
                     const drawFrame = () => {
                         if (settled) return;
                         if (!video.paused && !video.ended) {
@@ -2122,7 +2181,11 @@ async function compressVideoFile(file, meta, onCompressProgress) {
                             if (typeof onCompressProgress === "function" && durationSec > 0) {
                                 onCompressProgress(Math.min(99, Math.round((video.currentTime / durationSec) * 100)));
                             }
-                            rafId = requestAnimationFrame(drawFrame);
+                            if (useVfc) {
+                                vfcId = video.requestVideoFrameCallback(drawFrame);
+                            } else {
+                                rafId = requestAnimationFrame(drawFrame);
+                            }
                         }
                     };
 
@@ -2134,7 +2197,7 @@ async function compressVideoFile(file, meta, onCompressProgress) {
                         }
                     };
 
-                    recorder.start(250);
+                    recorder.start(1000);
                     await video.play();
                     drawFrame();
                 } catch {
@@ -2166,10 +2229,12 @@ async function prepareImageAttachment(file) {
         return;
     }
     try {
-        const compressed = await compressImageFile(file, 1600, 0.82);
+        const blob = await compressImageToBlob(file, 1600, 0.82);
+        const previewUrl = URL.createObjectURL(blob);
         pendingAttachment = {
             type: "image",
-            image: compressed,
+            image: previewUrl,
+            imageBlob: blob,
             rawFile: file,
             fileName: file.name,
             fileSize: formatFileSize(file.size)
@@ -2207,64 +2272,76 @@ async function prepareVideoAttachment(file) {
 
 async function prepareMediaGroupAttachment(files) {
     try {
-        const previewItems = [];
-        const rawEntries = [];
-        let totalSize = 0;
-
+        const validFiles = [];
         for (const file of files) {
-            if (file.type.startsWith("image/") && file.size > MAX_IMAGE_BYTES) {
-                showToast(`${file.name} exceeds 20 MB image limit.`);
-                continue;
-            }
             if (file.type.startsWith("video/") && file.size > MAX_SINGLE_VIDEO_BYTES) {
                 showToast("Video too long, trim?");
                 if (galleryInput) galleryInput.value = "";
                 return;
             }
-            totalSize += file.size;
-
-            if (file.type.startsWith("video/")) {
-                const meta = await extractVideoMetaAndThumb(file);
-                const objectUrl = URL.createObjectURL(file);
-                rawEntries.push({
-                    kind: "video",
-                    file,
-                    meta,
-                    previewUrl: objectUrl,
-                    thumb: meta.thumb,
-                    duration: meta.duration,
-                    fileName: file.name
-                });
-                previewItems.push({
-                    kind: "video",
-                    url: objectUrl,
-                    thumb: meta.thumb,
-                    duration: meta.duration,
-                    fileName: file.name
-                });
-            } else {
-                const maxDim = files.length > 4 ? 1080 : 1440;
-                const compressed = await compressImageFile(file, maxDim, 0.78);
-                rawEntries.push({
-                    kind: "image",
-                    file,
-                    compressed,
-                    fileName: file.name
-                });
-                previewItems.push({
-                    kind: "image",
-                    url: compressed,
-                    fileName: file.name
-                });
+            if (file.type.startsWith("image/") && file.size > MAX_IMAGE_BYTES) {
+                showToast(`${file.name} exceeds 20 MB image limit.`);
+                continue;
             }
+            validFiles.push(file);
         }
 
-        if (rawEntries.length === 0) {
+        if (validFiles.length === 0) {
             if (galleryInput) galleryInput.value = "";
             return;
         }
 
+        const totalSize = validFiles.reduce((sum, f) => sum + f.size, 0);
+        const maxDim = validFiles.length > 4 ? 1080 : 1440;
+
+        // Extract thumbnails & resize images in parallel instead of serially
+        const prepared = await Promise.all(
+            validFiles.map(async (file) => {
+                if (file.type.startsWith("video/")) {
+                    const meta = await extractVideoMetaAndThumb(file);
+                    const objectUrl = URL.createObjectURL(file);
+                    return {
+                        entry: {
+                            kind: "video",
+                            file,
+                            meta,
+                            previewUrl: objectUrl,
+                            thumb: meta.thumb,
+                            duration: meta.duration,
+                            fileName: file.name
+                        },
+                        preview: {
+                            kind: "video",
+                            url: objectUrl,
+                            thumb: meta.thumb,
+                            duration: meta.duration,
+                            fileName: file.name
+                        }
+                    };
+                }
+                const imgBlob = await compressImageToBlob(file, maxDim, 0.78);
+                const objectUrl = URL.createObjectURL(imgBlob);
+                return {
+                    entry: {
+                        kind: "image",
+                        file,
+                        compressedBlob: imgBlob,
+                        previewUrl: objectUrl,
+                        fileName: file.name
+                    },
+                    preview: {
+                        kind: "image",
+                        url: objectUrl,
+                        fileName: file.name
+                    }
+                };
+            })
+        );
+
+        const rawEntries = prepared.map((p) => p.entry);
+        const previewItems = prepared.map((p) => p.preview);
         const hasVideos = rawEntries.some((entry) => entry.kind === "video");
+
         if (rawEntries.length === 1) {
             const single = rawEntries[0];
             if (single.kind === "video") {
@@ -2281,7 +2358,8 @@ async function prepareMediaGroupAttachment(files) {
             } else {
                 pendingAttachment = {
                     type: "image",
-                    image: single.compressed,
+                    image: single.previewUrl,
+                    imageBlob: single.compressedBlob,
                     rawFile: single.file,
                     fileName: single.fileName,
                     fileSize: formatFileSize(totalSize)
@@ -2377,22 +2455,32 @@ function showAttachmentPreview() {
     attachmentPreview.classList.add("show");
 }
 
-function closeAttachmentPreviewBox() {
-    attachmentPreview?.classList.remove("show");
-    if (attachmentCaption) attachmentCaption.value = "";
-    if (pendingAttachment?.videoPreviewUrl) {
-        URL.revokeObjectURL(pendingAttachment.videoPreviewUrl);
+function revokeAttachmentUrls(att) {
+    if (!att) return;
+    if (att.image && att.image.startsWith("blob:")) {
+        URL.revokeObjectURL(att.image);
     }
-    if (Array.isArray(pendingAttachment?.entries)) {
-        pendingAttachment.entries.forEach((entry) => {
+    if (att.videoPreviewUrl) {
+        URL.revokeObjectURL(att.videoPreviewUrl);
+    }
+    if (Array.isArray(att.entries)) {
+        att.entries.forEach((entry) => {
             if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl);
         });
+    }
+}
+
+function closeAttachmentPreviewBox(keepMediaUrls = false) {
+    attachmentPreview?.classList.remove("show");
+    if (attachmentCaption) attachmentCaption.value = "";
+    if (!keepMediaUrls) {
+        revokeAttachmentUrls(pendingAttachment);
     }
     pendingAttachment = null;
 }
 
-if (cancelAttachment) cancelAttachment.onclick = closeAttachmentPreviewBox;
-if (closeAttachmentPreview) closeAttachmentPreview.onclick = closeAttachmentPreviewBox;
+if (cancelAttachment) cancelAttachment.onclick = () => closeAttachmentPreviewBox(false);
+if (closeAttachmentPreview) closeAttachmentPreview.onclick = () => closeAttachmentPreviewBox(false);
 
 function buildReplyFields() {
     if (!replyingTo) return {};
@@ -2412,7 +2500,7 @@ if (sendAttachment) {
         if (!pendingAttachment || !currentUser) return;
         if (isTextMode()) {
             blockMediaInSmsMode(e);
-            closeAttachmentPreviewBox();
+            closeAttachmentPreviewBox(false);
             return;
         }
 
@@ -2422,7 +2510,7 @@ if (sendAttachment) {
         const caption = attachmentCaption ? attachmentCaption.value.trim() : "";
         const replyFields = buildReplyFields();
 
-        closeAttachmentPreviewBox();
+        closeAttachmentPreviewBox(true);
         if (galleryInput) galleryInput.value = "";
         if (fileInput) fileInput.value = "";
         if (cameraInput) cameraInput.value = "";
@@ -2433,6 +2521,25 @@ if (sendAttachment) {
                 const queue = currentPending.entries || [];
                 let cumulativeVideoBytes = 0;
 
+                // 1-ahead compression pipeline: start compressing video i+1 while video i uploads
+                const compressionJobs = new Map();
+                const startCompressionJob = (idx, reportProgress = false) => {
+                    if (idx < 0 || idx >= queue.length) return null;
+                    if (compressionJobs.has(idx)) return compressionJobs.get(idx);
+                    const item = queue[idx];
+                    if (item.kind !== "video") return null;
+                    const stepLabel = `Sending ${idx + 1}/${queue.length}...`;
+                    const job = compressVideoFile(
+                        item.file,
+                        item.meta,
+                        reportProgress
+                            ? (pct) => setMediaUploadProgress(true, `${stepLabel} Compressing (720p)`, Math.round(pct * 0.45))
+                            : undefined
+                    );
+                    compressionJobs.set(idx, job);
+                    return job;
+                };
+
                 for (let i = 0; i < queue.length; i += 1) {
                     const entry = queue[i];
                     const stepLabel = `Sending ${i + 1}/${queue.length}...`;
@@ -2441,9 +2548,7 @@ if (sendAttachment) {
                         setMediaUploadProgress(true, `${stepLabel} Preparing video`, 5);
                         let compressedBlob;
                         try {
-                            compressedBlob = await compressVideoFile(entry.file, entry.meta, (pct) => {
-                                setMediaUploadProgress(true, `${stepLabel} Compressing (720p)`, Math.round(pct * 0.45));
-                            });
+                            compressedBlob = await startCompressionJob(i, true);
                         } catch (vidErr) {
                             if (vidErr?.message === "VIDEO_TOO_LONG_TRIM") {
                                 showToast("Video too long, trim?");
@@ -2457,6 +2562,14 @@ if (sendAttachment) {
                             break;
                         }
                         cumulativeVideoBytes += compressedBlob.size;
+
+                        // Pre-compress next video in queue while current video uploads
+                        for (let nextIdx = i + 1; nextIdx < queue.length; nextIdx += 1) {
+                            if (queue[nextIdx].kind === "video") {
+                                startCompressionJob(nextIdx, false)?.catch(() => {});
+                                break;
+                            }
+                        }
 
                         const videoUrl = await uploadMediaBlob(compressedBlob, "videos", entry.fileName, (pct) => {
                             setMediaUploadProgress(true, stepLabel, 45 + Math.round(pct * 0.55));
@@ -2476,7 +2589,7 @@ if (sendAttachment) {
                         await persistMessageToChat(chatId, msgPayload, partnerInfo.uid);
                     } else {
                         setMediaUploadProgress(true, stepLabel, 25);
-                        const imgBlob = dataUrlToBlob(entry.compressed);
+                        const imgBlob = entry.compressedBlob || dataUrlToBlob(entry.compressed);
                         const imgUrl = await uploadMediaBlob(imgBlob, "images", entry.fileName, (pct) => {
                             setMediaUploadProgress(true, stepLabel, 25 + Math.round(pct * 0.75));
                         });
@@ -2530,21 +2643,27 @@ if (sendAttachment) {
                 await persistMessageToChat(chatId, payload, partnerInfo.uid);
             } else if (currentPending.type === "mediaGroup") {
                 const entries = (currentPending.entries || []).slice(0, 12);
-                const uploadedItems = [];
-                for (let i = 0; i < entries.length; i += 1) {
-                    const entry = entries[i];
-                    const stepLabel = `Sending ${i + 1}/${entries.length}...`;
-                    setMediaUploadProgress(true, stepLabel, 15);
-                    const imgBlob = dataUrlToBlob(entry.compressed);
-                    const url = await uploadMediaBlob(imgBlob, "images", entry.fileName, (pct) => {
-                        setMediaUploadProgress(true, stepLabel, 15 + Math.round(pct * 0.85));
-                    });
-                    uploadedItems.push({
-                        kind: "image",
-                        url,
-                        fileName: entry.fileName
-                    });
-                }
+                const blobs = entries.map((entry) => entry.compressedBlob || dataUrlToBlob(entry.compressed));
+                const totalBytes = Math.max(1, blobs.reduce((sum, b) => sum + b.size, 0));
+                const uploadedBytes = new Array(entries.length).fill(0);
+                setMediaUploadProgress(true, `Sending ${entries.length} photos...`, 8);
+
+                const uploadedItems = await Promise.all(
+                    entries.map(async (entry, idx) => {
+                        const imgBlob = blobs[idx];
+                        const url = await uploadMediaBlob(imgBlob, "images", entry.fileName, (_pct, bytesTransferred) => {
+                            uploadedBytes[idx] = Number(bytesTransferred || 0);
+                            const sumLoaded = uploadedBytes.reduce((a, b) => a + b, 0);
+                            const overallPct = Math.max(8, Math.min(99, Math.round((sumLoaded / totalBytes) * 100)));
+                            setMediaUploadProgress(true, `Sending ${entries.length} photos...`, overallPct);
+                        });
+                        return {
+                            kind: "image",
+                            url,
+                            fileName: entry.fileName
+                        };
+                    })
+                );
 
                 const payload = {
                     type: "mediaGroup",
@@ -2558,12 +2677,12 @@ if (sendAttachment) {
                 await persistMessageToChat(chatId, payload, partnerInfo.uid);
             } else if (currentPending.type === "image") {
                 setMediaUploadProgress(true, "Sending image...", 20);
-                const imgBlob = dataUrlToBlob(currentPending.image);
+                const imgBlob = currentPending.imageBlob || dataUrlToBlob(currentPending.image);
                 const imageUrl = imgBlob.size > 480 * 1024
                     ? await uploadMediaBlob(imgBlob, "images", currentPending.fileName, (pct) => {
                         setMediaUploadProgress(true, "Sending image...", 20 + Math.round(pct * 0.8));
                     })
-                    : currentPending.image;
+                    : await readFileAsDataUrl(imgBlob);
 
                 const payload = {
                     type: isViewOnce ? "viewOnce" : "image",
@@ -2607,6 +2726,7 @@ if (sendAttachment) {
                 showToast("Failed to send attachment. Check connection and retry.");
             }
         } finally {
+            revokeAttachmentUrls(currentPending);
             setMediaUploadProgress(false);
         }
     });
@@ -3468,16 +3588,28 @@ function subscribeToChat() {
     messagesUnsub = registerSnapshotCleanup(onSnapshot(qMsgs, (snapshot) => {
         const list = [];
         const toMarkRead = [];
+        const serverIds = new Set();
 
         snapshot.forEach((docSnap) => {
             const data = docSnap.data();
             const msg = { id: docSnap.id, ...data };
             list.push(msg);
+            serverIds.add(docSnap.id);
 
             if (data.senderId !== currentUser.uid && (!data.read || !data.delivered)) {
                 toMarkRead.push(docSnap);
             }
         });
+
+        const nowMs = Date.now();
+        pendingOptimisticMessages.forEach((entry, id) => {
+            if (serverIds.has(id) || (nowMs - entry.addedAt) > 60000) {
+                pendingOptimisticMessages.delete(id);
+            } else if (entry.chatId === chatId) {
+                list.push(entry.msg);
+            }
+        });
+        list.sort((a, b) => Number(a.createdAtMs || 0) - Number(b.createdAtMs || 0));
 
         const wasNearBottom = isMessagesNearBottom();
         const prevScrollTop = messagesEl ? messagesEl.scrollTop : 0;

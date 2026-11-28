@@ -115,7 +115,10 @@ testConnection();
 export function uploadMediaBlobToStorage(path, blob, onProgress) {
     return new Promise((resolve, reject) => {
         const fileRef = storageRef(storage, path);
-        const metadata = blob?.type ? { contentType: blob.type } : undefined;
+        const metadata = {
+            ...(blob?.type ? { contentType: blob.type } : {}),
+            cacheControl: "public, max-age=31536000"
+        };
         const task = uploadBytesResumable(fileRef, blob, metadata);
 
         task.on(
