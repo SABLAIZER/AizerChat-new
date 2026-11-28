@@ -3,7 +3,17 @@
 // Auth + Unique Username + Serial Code + Admin Chat + SMS Quota
 // =========================================================
 
-import { app, auth, db, storage, registerSnapshotCleanup } from "./firebase.js";
+import {
+    app,
+    auth,
+    db,
+    storage,
+    storageRef,
+    uploadBytesResumable,
+    getDownloadURL,
+    uploadMediaBlobToStorage,
+    registerSnapshotCleanup
+} from "./firebase.js";
 import {
     GoogleAuthProvider,
     OAuthProvider,
@@ -42,6 +52,10 @@ export {
     auth,
     db,
     storage,
+    storageRef,
+    uploadBytesResumable,
+    getDownloadURL,
+    uploadMediaBlobToStorage,
     registerSnapshotCleanup,
     GoogleAuthProvider,
     OAuthProvider,

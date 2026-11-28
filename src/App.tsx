@@ -7,6 +7,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Camera,
+  Check,
+  CheckCheck,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -62,15 +64,28 @@ interface ChatMessage {
   text: string;
   mode: ChatMode;
   timestamp: string;
+  sentAtMs?: number;
+  delivered?: boolean;
+  deliveredAtMs?: number;
   read?: boolean;
+  readAtMs?: number;
   replyTo?: ReplyQuote;
   imageUrl?: string;
+  videoUrl?: string;
+  videoThumbUrl?: string;
+  videoDuration?: string;
   mediaItems?: MediaItem[];
   viewOnce?: boolean;
   viewOnceOpened?: boolean;
   fileName?: string;
   reactions?: Record<string, ReactionEntry>;
 }
+
+const MAX_SINGLE_VIDEO_BYTES = 200 * 1024 * 1024;
+const MAX_VIDEO_BATCH_TOTAL_BYTES = 200 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+const TARGET_COMPRESSED_VIDEO_BYTES = 50 * 1024 * 1024;
+const MAX_VIDEO_BYTES_PER_MINUTE = 15 * 1024 * 1024;
 
 const REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏'] as const;
 
@@ -189,7 +204,15 @@ function formatVideoDuration(seconds: number): string {
   return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
-function extractReactVideoMeta(file: File): Promise<{ duration: string; thumbUrl?: string }> {
+interface ReactVideoMeta {
+  duration: string;
+  durationSec: number;
+  width: number;
+  height: number;
+  thumbUrl?: string;
+}
+
+function extractReactVideoMeta(file: File): Promise<ReactVideoMeta> {
   return new Promise((resolve) => {
     const objectUrl = URL.createObjectURL(file);
     const video = document.createElement('video');
@@ -197,46 +220,215 @@ function extractReactVideoMeta(file: File): Promise<{ duration: string; thumbUrl
     video.muted = true;
     video.playsInline = true;
 
-    const done = (duration: string, thumbUrl?: string) => {
-      resolve({ duration, thumbUrl });
+    const done = (
+      duration: string,
+      durationSec: number,
+      width: number,
+      height: number,
+      thumbUrl?: string
+    ) => {
+      resolve({ duration, durationSec, width, height, thumbUrl });
     };
 
     video.onloadedmetadata = () => {
-      const duration = formatVideoDuration(video.duration);
-      const seekTo = Math.min(0.4, Math.max(0, (video.duration || 0) / 3));
+      const durationSec = Number.isFinite(video.duration) ? video.duration : 0;
+      const duration = formatVideoDuration(durationSec);
+      const rawW = video.videoWidth || 320;
+      const rawH = video.videoHeight || 240;
+      const seekTo = Math.min(0.4, Math.max(0, durationSec / 3));
       video.currentTime = seekTo;
       video.onseeked = () => {
         try {
           const maxDim = 420;
-          const scale = Math.min(
-            1,
-            maxDim / Math.max(video.videoWidth || 1, video.videoHeight || 1)
-          );
+          const scale = Math.min(1, maxDim / Math.max(rawW, rawH));
           const canvas = document.createElement('canvas');
-          canvas.width = Math.max(1, Math.round((video.videoWidth || 320) * scale));
-          canvas.height = Math.max(1, Math.round((video.videoHeight || 240) * scale));
+          canvas.width = Math.max(1, Math.round(rawW * scale));
+          canvas.height = Math.max(1, Math.round(rawH * scale));
           const ctx = canvas.getContext('2d');
           if (ctx) {
             ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
             const thumbUrl = canvas.toDataURL('image/jpeg', 0.72);
             URL.revokeObjectURL(objectUrl);
-            done(duration, thumbUrl);
+            done(duration, durationSec, rawW, rawH, thumbUrl);
             return;
           }
         } catch {
           // Ignore canvas errors
         }
         URL.revokeObjectURL(objectUrl);
-        done(duration);
+        done(duration, durationSec, rawW, rawH);
       };
     };
 
     video.onerror = () => {
       URL.revokeObjectURL(objectUrl);
-      done('0:00');
+      done('0:00', 0, 0, 0);
     };
     video.src = objectUrl;
   });
+}
+
+async function compressReactVideoFile(
+  file: File,
+  meta: ReactVideoMeta,
+  onProgress?: (pct: number) => void
+): Promise<Blob> {
+  const durationSec = Math.max(1, meta.durationSec || 0);
+  const maxByMin = Math.min(
+    TARGET_COMPRESSED_VIDEO_BYTES,
+    Math.max(2 * 1024 * 1024, (durationSec / 60) * MAX_VIDEO_BYTES_PER_MINUTE)
+  );
+  const needsResize = Math.max(meta.width, meta.height) > 1280 || Math.min(meta.width, meta.height) > 720;
+  const needsShrink = file.size > maxByMin || file.size > TARGET_COMPRESSED_VIDEO_BYTES;
+
+  if (!needsResize && !needsShrink) {
+    if (file.size > MAX_SINGLE_VIDEO_BYTES) throw new Error('VIDEO_TOO_LONG_TRIM');
+    return file;
+  }
+  if (typeof MediaRecorder === 'undefined') {
+    if (file.size > MAX_SINGLE_VIDEO_BYTES) throw new Error('VIDEO_TOO_LONG_TRIM');
+    return file;
+  }
+
+  const mimeCandidates = [
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm',
+    'video/mp4',
+  ];
+  const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+  const objectUrl = URL.createObjectURL(file);
+
+  const out = await new Promise<Blob>((resolve) => {
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+    video.src = objectUrl;
+
+    let raf = 0;
+    let settled = false;
+    const cleanup = () => {
+      cancelAnimationFrame(raf);
+      try {
+        video.pause();
+      } catch {
+        // Ignore
+      }
+      URL.revokeObjectURL(objectUrl);
+    };
+
+    video.onerror = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(file);
+    };
+
+    video.onloadedmetadata = async () => {
+      try {
+        const w0 = video.videoWidth || 1280;
+        const h0 = video.videoHeight || 720;
+        const scale = Math.min(1, 1280 / Math.max(w0, h0), 720 / Math.min(w0, h0));
+        const outW = Math.max(2, Math.floor((w0 * scale) / 2) * 2);
+        const outH = Math.max(2, Math.floor((h0 * scale) / 2) * 2);
+
+        const canvas = document.createElement('canvas');
+        canvas.width = outW;
+        canvas.height = outH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx || typeof canvas.captureStream !== 'function') {
+          cleanup();
+          resolve(file);
+          return;
+        }
+
+        const streamTracks = [...canvas.captureStream(30).getVideoTracks()];
+        const stream = new MediaStream(streamTracks);
+        const maxBpsMin = Math.floor((MAX_VIDEO_BYTES_PER_MINUTE * 8) / 60);
+        const maxBps50 = Math.floor((TARGET_COMPRESSED_VIDEO_BYTES * 0.94 * 8) / durationSec);
+        const videoBitsPerSecond = Math.max(320_000, Math.min(maxBpsMin, maxBps50) - 96_000);
+
+        const recorder = mimeType
+          ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond })
+          : new MediaRecorder(stream, { videoBitsPerSecond });
+        const chunks: BlobPart[] = [];
+        recorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+        };
+        recorder.onstop = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          const blob = new Blob(chunks, { type: recorder.mimeType || 'video/webm' });
+          if (blob.size === 0 || (blob.size > file.size && file.size <= TARGET_COMPRESSED_VIDEO_BYTES)) {
+            resolve(file);
+          } else {
+            resolve(blob);
+          }
+        };
+        recorder.onerror = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(file);
+        };
+
+        const tick = () => {
+          if (settled) return;
+          if (!video.paused && !video.ended) {
+            ctx.drawImage(video, 0, 0, outW, outH);
+            if (onProgress && durationSec > 0) {
+              onProgress(Math.min(99, Math.round((video.currentTime / durationSec) * 100)));
+            }
+            raf = requestAnimationFrame(tick);
+          }
+        };
+        video.onended = () => {
+          cancelAnimationFrame(raf);
+          ctx.drawImage(video, 0, 0, outW, outH);
+          if (recorder.state !== 'inactive') recorder.stop();
+        };
+        recorder.start(250);
+        await video.play();
+        tick();
+      } catch {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(file);
+      }
+    };
+  });
+
+  if (out.size > MAX_SINGLE_VIDEO_BYTES) {
+    throw new Error('VIDEO_TOO_LONG_TRIM');
+  }
+  return out;
+}
+
+function formatExactDateTime(ms?: number): string {
+  if (!ms || !Number.isFinite(ms)) return '';
+  const d = new Date(ms);
+  const today = new Date();
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const sameDay = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate();
+
+  const day = sameDay(d, today)
+    ? 'Today'
+    : sameDay(d, yesterday)
+    ? 'Yesterday'
+    : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+  const time = d.toLocaleTimeString([], {
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+  return `${day}, ${time}`;
 }
 
 function readStoredWallpaper(): WallpaperConfig {
@@ -281,6 +473,8 @@ function compressWallpaperImage(file: File, maxDim = 1280, quality = 0.8): Promi
   });
 }
 
+const BASE_TS = Date.now() - 10 * 60 * 1000;
+
 const INITIAL_MESSAGES: ChatMessage[] = [
   {
     id: 'msg-1',
@@ -288,6 +482,11 @@ const INITIAL_MESSAGES: ChatMessage[] = [
     text: 'Hey! Did you get a chance to check the new layout?',
     mode: 'data',
     timestamp: '5:01 PM',
+    sentAtMs: BASE_TS,
+    delivered: true,
+    deliveredAtMs: BASE_TS + 1200,
+    read: true,
+    readAtMs: BASE_TS + 4500,
   },
   {
     id: 'msg-2',
@@ -295,7 +494,11 @@ const INITIAL_MESSAGES: ChatMessage[] = [
     text: 'Yes, just sent the updated assets over Data mode.',
     mode: 'data',
     timestamp: '5:02 PM',
+    sentAtMs: BASE_TS + 60_000,
+    delivered: true,
+    deliveredAtMs: BASE_TS + 61_400,
     read: true,
+    readAtMs: BASE_TS + 78_200,
   },
   {
     id: 'msg-3',
@@ -303,7 +506,11 @@ const INITIAL_MESSAGES: ChatMessage[] = [
     text: 'Switched to Text mode now—this stays green even if mode changes later.',
     mode: 'text',
     timestamp: '5:04 PM',
+    sentAtMs: BASE_TS + 180_000,
+    delivered: true,
+    deliveredAtMs: BASE_TS + 181_100,
     read: true,
+    readAtMs: BASE_TS + 195_600,
   },
   {
     id: 'msg-4',
@@ -392,12 +599,15 @@ export default function App() {
   const [viewOnceModal, setViewOnceModal] = useState<ChatMessage | null>(null);
   const [viewOncePrivacyBlur, setViewOncePrivacyBlur] = useState(false);
   const [pendingPasteMedia, setPendingPasteMedia] = useState<{
-    items: MediaItem[];
+    items: (MediaItem & { rawFile?: File; meta?: ReactVideoMeta })[];
     fileName: string;
     fileSize: string;
     caption: string;
     viewOnce: boolean;
   } | null>(null);
+  const [uploadStatus, setUploadStatus] = useState<{ label: string; pct: number } | null>(null);
+  const [mediaNotice, setMediaNotice] = useState<string | null>(null);
+  const [messageInfoMsgId, setMessageInfoMsgId] = useState<string | null>(null);
 
   const [wallpaper, setWallpaper] = useState<WallpaperConfig>(() => readStoredWallpaper());
   const [wallpaperModalOpen, setWallpaperModalOpen] = useState(false);
@@ -488,6 +698,7 @@ export default function App() {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         setReactionPickerMsgId(null);
+        setMessageInfoMsgId(null);
         setCallMenuOpen(false);
         setAttachOpen(false);
         setViewerState(null);
@@ -629,12 +840,16 @@ export default function App() {
       };
     }
 
+    const nowMs = Date.now();
     const newMessage: ChatMessage = {
-      id: `msg-${Date.now()}`,
+      id: `msg-${nowMs}`,
       sender: 'me',
       text: trimmed,
       mode: currentMode,
       timestamp: formatCurrentTime(),
+      sentAtMs: nowMs,
+      delivered: true,
+      deliveredAtMs: nowMs + 700,
       read: false,
       ...(replyQuote ? { replyTo: replyQuote } : {}),
     };
@@ -701,27 +916,127 @@ export default function App() {
     }
   };
 
-  const handleSendPendingImage = () => {
+  const showMediaNotice = (msg: string) => {
+    setMediaNotice(msg);
+    window.setTimeout(() => {
+      setMediaNotice((prev) => (prev === msg ? null : prev));
+    }, 3200);
+  };
+
+  const handleSendPendingImage = async () => {
     if (!pendingPasteMedia || pendingPasteMedia.items.length === 0) return;
     const currentMode = readStoredMode();
     setSendMode(currentMode);
 
+    const pendingSnapshot = pendingPasteMedia;
+    setPendingPasteMedia(null);
+
+    const hasVideos = pendingSnapshot.items.some((item) => item.kind === 'video');
+
+    if (hasVideos) {
+      let cumulativeVideoBytes = 0;
+      const total = pendingSnapshot.items.length;
+
+      for (let i = 0; i < total; i += 1) {
+        const item = pendingSnapshot.items[i];
+        const stepLabel = `Sending ${i + 1}/${total}...`;
+
+        if (item.kind === 'video' && item.rawFile && item.meta) {
+          setUploadStatus({ label: `${stepLabel} Compressing (720p)`, pct: 10 });
+          let compressedBlob: Blob;
+          try {
+            compressedBlob = await compressReactVideoFile(item.rawFile, item.meta, (pct) => {
+              setUploadStatus({
+                label: `${stepLabel} Compressing (720p)`,
+                pct: Math.round(pct * 0.7),
+              });
+            });
+          } catch (err) {
+            setUploadStatus(null);
+            if (err instanceof Error && err.message === 'VIDEO_TOO_LONG_TRIM') {
+              showMediaNotice('Video too long, trim?');
+              return;
+            }
+            showMediaNotice('Could not compress video.');
+            return;
+          }
+
+          if (
+            compressedBlob.size > MAX_SINGLE_VIDEO_BYTES ||
+            cumulativeVideoBytes + compressedBlob.size > MAX_VIDEO_BATCH_TOTAL_BYTES
+          ) {
+            setUploadStatus(null);
+            showMediaNotice('Video too long, trim?');
+            return;
+          }
+          cumulativeVideoBytes += compressedBlob.size;
+
+          setUploadStatus({ label: stepLabel, pct: 95 });
+          const finalUrl = compressedBlob !== item.rawFile
+            ? URL.createObjectURL(compressedBlob)
+            : item.url;
+          const nowMs = Date.now();
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `msg-${nowMs}-${i}`,
+              sender: 'me',
+              text: i === 0 ? pendingSnapshot.caption.trim() : '',
+              videoUrl: finalUrl,
+              videoThumbUrl: item.thumbUrl,
+              videoDuration: item.duration,
+              mode: currentMode,
+              timestamp: formatCurrentTime(),
+              sentAtMs: nowMs,
+              delivered: true,
+              deliveredAtMs: nowMs + 700,
+              read: false,
+            },
+          ]);
+        } else {
+          setUploadStatus({ label: stepLabel, pct: 80 });
+          const nowMs = Date.now();
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `msg-${nowMs}-${i}`,
+              sender: 'me',
+              text: i === 0 ? pendingSnapshot.caption.trim() : '',
+              imageUrl: item.url,
+              mode: currentMode,
+              timestamp: formatCurrentTime(),
+              sentAtMs: nowMs,
+              delivered: true,
+              deliveredAtMs: nowMs + 700,
+              read: false,
+            },
+          ]);
+        }
+      }
+      setUploadStatus(null);
+      return;
+    }
+
     const isSingleImage =
-      pendingPasteMedia.items.length === 1 && pendingPasteMedia.items[0].kind === 'image';
+      pendingSnapshot.items.length === 1 && pendingSnapshot.items[0].kind === 'image';
+    const nowMs = Date.now();
 
     if (isSingleImage) {
-      const single = pendingPasteMedia.items[0];
+      const single = pendingSnapshot.items[0];
       setMessages((prev) => [
         ...prev,
         {
-          id: `msg-${Date.now()}`,
+          id: `msg-${nowMs}`,
           sender: 'me',
-          text: pendingPasteMedia.caption.trim(),
+          text: pendingSnapshot.caption.trim(),
           imageUrl: single.url,
-          viewOnce: pendingPasteMedia.viewOnce,
+          viewOnce: pendingSnapshot.viewOnce,
           viewOnceOpened: false,
           mode: currentMode,
           timestamp: formatCurrentTime(),
+          sentAtMs: nowMs,
+          delivered: true,
+          deliveredAtMs: nowMs + 700,
           read: false,
         },
       ]);
@@ -729,18 +1044,19 @@ export default function App() {
       setMessages((prev) => [
         ...prev,
         {
-          id: `msg-${Date.now()}`,
+          id: `msg-${nowMs}`,
           sender: 'me',
-          text: pendingPasteMedia.caption.trim(),
-          mediaItems: pendingPasteMedia.items,
+          text: pendingSnapshot.caption.trim(),
+          mediaItems: pendingSnapshot.items,
           mode: currentMode,
           timestamp: formatCurrentTime(),
+          sentAtMs: nowMs,
+          delivered: true,
+          deliveredAtMs: nowMs + 700,
           read: false,
         },
       ]);
     }
-
-    setPendingPasteMedia(null);
   };
 
   const handleFilePicked = async (e: React.ChangeEvent<HTMLInputElement>, kind: 'image' | 'file') => {
@@ -759,8 +1075,16 @@ export default function App() {
       if (mediaFiles.length === 0) return;
 
       let totalBytes = 0;
-      const items: MediaItem[] = [];
-      for (const f of mediaFiles.slice(0, 12)) {
+      const items: (MediaItem & { rawFile?: File; meta?: ReactVideoMeta })[] = [];
+      for (const f of mediaFiles) {
+        if (f.type.startsWith('image/') && f.size > MAX_IMAGE_BYTES) {
+          showMediaNotice(`${f.name} exceeds 20 MB image limit.`);
+          continue;
+        }
+        if (f.type.startsWith('video/') && f.size > MAX_SINGLE_VIDEO_BYTES) {
+          showMediaNotice('Video too long, trim?');
+          return;
+        }
         totalBytes += f.size;
         const url = URL.createObjectURL(f);
         if (f.type.startsWith('video/')) {
@@ -771,16 +1095,19 @@ export default function App() {
             thumbUrl: meta.thumbUrl,
             duration: meta.duration,
             fileName: f.name,
+            rawFile: f,
+            meta,
           });
         } else {
-          items.push({ kind: 'image', url, fileName: f.name });
+          items.push({ kind: 'image', url, fileName: f.name, rawFile: f });
         }
       }
 
+      if (items.length === 0) return;
       const kb = Math.max(1, Math.round(totalBytes / 1024));
       setPendingPasteMedia({
         items,
-        fileName: items.length > 1 ? `${items.length} photos/videos` : mediaFiles[0].name,
+        fileName: items.length > 1 ? `${items.length} photos/videos` : items[0].fileName || 'Media',
         fileSize: kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`,
         caption: '',
         viewOnce: false,
@@ -789,15 +1116,19 @@ export default function App() {
     }
 
     const file = picked[0];
+    const nowMs = Date.now();
     setMessages((prev) => [
       ...prev,
       {
-        id: `msg-${Date.now()}`,
+        id: `msg-${nowMs}`,
         sender: 'me',
         text: `Shared file: ${file.name}`,
         fileName: file.name,
         mode: currentMode,
         timestamp: formatCurrentTime(),
+        sentAtMs: nowMs,
+        delivered: true,
+        deliveredAtMs: nowMs + 700,
         read: false,
       },
     ]);
@@ -848,13 +1179,17 @@ export default function App() {
     pressStartRef.current = null;
   };
 
-  const handleBubblePointerDown = (e: React.PointerEvent<HTMLDivElement>, messageId: string) => {
+  const handleBubblePointerDown = (e: React.PointerEvent<HTMLDivElement>, msg: ChatMessage) => {
     if (e.button === 2) return;
     if ((e.target as HTMLElement).closest('button')) return;
     clearLongPress();
     pressStartRef.current = { x: e.clientX, y: e.clientY };
     longPressTimerRef.current = window.setTimeout(() => {
-      setReactionPickerMsgId(messageId);
+      if (msg.sender === 'me') {
+        setMessageInfoMsgId(msg.id);
+      } else {
+        setReactionPickerMsgId(msg.id);
+      }
       pressStartRef.current = null;
       longPressTimerRef.current = null;
     }, 450);
@@ -1123,7 +1458,7 @@ export default function App() {
             const isOpenedViewOnce = Boolean(msg.viewOnce && msg.viewOnceOpened);
             const hasMediaGrid = Boolean(msg.mediaItems && msg.mediaItems.length > 0);
             const hasMediaAttachment = Boolean(
-              msg.imageUrl || hasMediaGrid || msg.fileName || msg.viewOnce
+              msg.imageUrl || msg.videoUrl || hasMediaGrid || msg.fileName || msg.viewOnce
             );
 
             return (
@@ -1146,13 +1481,17 @@ export default function App() {
                 )}
 
                 <div
-                  onPointerDown={(e) => handleBubblePointerDown(e, msg.id)}
+                  onPointerDown={(e) => handleBubblePointerDown(e, msg)}
                   onPointerMove={handleBubblePointerMove}
                   onPointerUp={clearLongPress}
                   onPointerCancel={clearLongPress}
                   onContextMenu={(e) => {
                     e.preventDefault();
-                    setReactionPickerMsgId(msg.id);
+                    if (isMe) {
+                      setMessageInfoMsgId(msg.id);
+                    } else {
+                      setReactionPickerMsgId(msg.id);
+                    }
                   }}
                   className={`relative w-fit max-w-[75%] ${
                     isOpenedViewOnce
@@ -1344,6 +1683,50 @@ export default function App() {
                             );
                           })}
                         </div>
+                      ) : msg.videoUrl ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setViewerState({
+                              message: msg,
+                              items: [
+                                {
+                                  kind: 'video',
+                                  url: msg.videoUrl!,
+                                  thumbUrl: msg.videoThumbUrl,
+                                  duration: msg.videoDuration,
+                                  fileName: msg.text || 'aizerchat-video.mp4',
+                                },
+                              ],
+                              index: 0,
+                            });
+                          }}
+                          aria-label="Open attached video"
+                          className="relative block w-[220px] max-w-full aspect-[4/3] p-0 border-0 bg-black/30 rounded-[10px] mb-1 overflow-hidden cursor-pointer"
+                        >
+                          {msg.videoThumbUrl ? (
+                            <img
+                              src={msg.videoThumbUrl}
+                              alt="Shared video"
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <video
+                              src={msg.videoUrl}
+                              muted
+                              playsInline
+                              preload="metadata"
+                              className="w-full h-full object-cover"
+                            />
+                          )}
+                          <span className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-11 h-11 rounded-full border-2 border-white bg-black/35 backdrop-blur-sm flex items-center justify-center text-white shadow-lg">
+                            <Play className="w-5 h-5 fill-current ml-0.5" />
+                          </span>
+                          <span className="pointer-events-none absolute left-1.5 bottom-1 text-[11px] font-semibold text-white drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]">
+                            {msg.videoDuration || '0:00'}
+                          </span>
+                        </button>
                       ) : msg.imageUrl ? (
                         <button
                           type="button"
@@ -1471,6 +1854,29 @@ export default function App() {
             </button>
           )}
         </div>
+
+        {mediaNotice && (
+          <div className="shrink-0 px-4 py-2 bg-[#141C23] border-t border-white/[0.09] text-center text-xs font-medium text-white">
+            {mediaNotice}
+          </div>
+        )}
+
+        {uploadStatus && (
+          <div className="shrink-0 px-3.5 py-2 bg-[#11191E] border-t border-white/[0.09] flex flex-col gap-1.5">
+            <div className="flex items-center justify-between text-xs font-semibold text-white">
+              <span className="truncate">{uploadStatus.label}</span>
+              <span className="tabular-nums text-[#58A6FF]">{uploadStatus.pct}%</span>
+            </div>
+            <div className="w-full h-1 rounded-full bg-white/10 overflow-hidden">
+              <div
+                className={`h-full rounded-full transition-all duration-150 ${
+                  sendMode === 'text' ? 'bg-[#25D366]' : 'bg-[#2A7FFF]'
+                }`}
+                style={{ width: `${uploadStatus.pct}%` }}
+              />
+            </div>
+          </div>
+        )}
 
         {/* REPLY PREVIEW BAR */}
         {replyingTo && (
@@ -2110,6 +2516,138 @@ export default function App() {
             </div>
           </div>
         )}
+
+        {/* MESSAGE INFO MODAL (OWN SENT MESSAGE LONG-PRESS) */}
+        {messageInfoMsgId && (() => {
+          const infoMsg = messages.find((m) => m.id === messageInfoMsgId);
+          if (!infoMsg) return null;
+          const readLabel = infoMsg.readAtMs
+            ? formatExactDateTime(infoMsg.readAtMs)
+            : infoMsg.read
+            ? 'Read'
+            : 'Not read yet';
+          const deliveredLabel = infoMsg.deliveredAtMs
+            ? formatExactDateTime(infoMsg.deliveredAtMs)
+            : infoMsg.delivered
+            ? 'Delivered'
+            : 'Pending';
+          const sentLabel = infoMsg.sentAtMs
+            ? formatExactDateTime(infoMsg.sentAtMs)
+            : infoMsg.timestamp;
+
+          return (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Message Info"
+              onClick={() => setMessageInfoMsgId(null)}
+              className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-end sm:items-center justify-center p-4"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-sm rounded-3xl bg-[#11191E] border border-white/[0.1] p-4 shadow-2xl flex flex-col gap-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <strong className="text-[16px] font-bold text-white">Message Info</strong>
+                  <button
+                    type="button"
+                    onClick={() => setMessageInfoMsgId(null)}
+                    aria-label="Close message info"
+                    className="w-8 h-8 rounded-full bg-white/[0.08] hover:bg-white/[0.15] text-white flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div
+                  className={`px-3 py-2.5 rounded-2xl text-white text-[13.5px] leading-snug flex flex-col gap-1 ${
+                    infoMsg.mode === 'text' ? 'bg-[#005C4B]' : 'bg-[#134E9E]'
+                  }`}
+                >
+                  <span>{infoMsg.text || infoMsg.fileName || (infoMsg.videoUrl ? '🎥 Video' : '🖼️ Media')}</span>
+                  <span className="self-end text-[10.5px] text-white/70 tabular-nums">
+                    {infoMsg.timestamp}
+                  </span>
+                </div>
+
+                <div className="rounded-2xl bg-white/[0.04] border border-white/[0.08] divide-y divide-white/[0.07]">
+                  <div className="flex items-center justify-between px-3.5 py-3 gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className={`w-6 h-6 rounded-full flex items-center justify-center ${
+                          infoMsg.read ? 'bg-[#53BDEB]/15 text-[#53BDEB]' : 'bg-white/[0.08] text-white/70'
+                        }`}
+                      >
+                        <CheckCheck className="w-3.5 h-3.5" />
+                      </span>
+                      <span className="text-[13.5px] font-semibold text-white">Read</span>
+                    </div>
+                    <span className="text-[12px] text-white/75 tabular-nums text-right">
+                      {readLabel}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between px-3.5 py-3 gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <span className="w-6 h-6 rounded-full bg-white/[0.08] text-white flex items-center justify-center">
+                        <CheckCheck className="w-3.5 h-3.5" />
+                      </span>
+                      <span className="text-[13.5px] font-semibold text-white">Delivered</span>
+                    </div>
+                    <span className="text-[12px] text-white/75 tabular-nums text-right">
+                      {deliveredLabel}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between px-3.5 py-3 gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <span className="w-6 h-6 rounded-full bg-white/[0.08] text-white/75 flex items-center justify-center">
+                        <Check className="w-3.5 h-3.5" />
+                      </span>
+                      <span className="text-[13.5px] font-semibold text-white">Sent</span>
+                    </div>
+                    <span className="text-[12px] text-white/75 tabular-nums text-right">
+                      {sentLabel}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-1.5">
+                  {REACTION_EMOJIS.map((emoji) => {
+                    const isSelected = Boolean(infoMsg.reactions?.[emoji]?.byMe);
+                    return (
+                      <button
+                        key={emoji}
+                        type="button"
+                        onClick={() => {
+                          toggleReaction(infoMsg.id, emoji);
+                          setMessageInfoMsgId(null);
+                        }}
+                        className={`flex-1 h-9 rounded-xl text-[17px] flex items-center justify-center cursor-pointer transition ${
+                          isSelected ? 'bg-[#2A7FFF]/35' : 'bg-white/[0.06] hover:bg-white/[0.12]'
+                        }`}
+                      >
+                        {emoji}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReplyingTo(infoMsg);
+                    setMessageInfoMsgId(null);
+                  }}
+                  className="h-10 rounded-2xl bg-white/[0.08] hover:bg-white/[0.14] text-white text-[13px] font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition"
+                >
+                  <Reply className="w-3.5 h-3.5" />
+                  <span>Reply</span>
+                </button>
+              </div>
+            </div>
+          );
+        })()}
       </div>
     </div>
   );

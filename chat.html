@@ -104,6 +104,17 @@
         <input type="file" id="cameraInput" accept="image/*" capture="environment" hidden>
         <input type="file" id="wallpaperGalleryInput" accept="image/*" hidden>
 
+        <!-- SEQUENTIAL MEDIA UPLOAD PROGRESS BAR -->
+        <div id="mediaUploadProgressBar" class="mediaUploadProgressBar" hidden>
+            <div class="mediaUploadProgressRow">
+                <span id="mediaUploadProgressText" class="mediaUploadProgressText">Sending 1/1...</span>
+                <span id="mediaUploadProgressPct" class="mediaUploadProgressPct">0%</span>
+            </div>
+            <div class="mediaUploadProgressTrack">
+                <div id="mediaUploadProgressFill" class="mediaUploadProgressFill"></div>
+            </div>
+        </div>
+
         <!-- REPLY PREVIEW -->
         <div id="replyPreview" class="replyPreview">
             <div class="replyPreviewBar"></div>
@@ -252,6 +263,20 @@
             <button id="wallpaperGalleryBtn" class="wallpaperGalleryBtn" type="button">🖼️ Choose from Gallery</button>
             <button id="wallpaperResetBtn" class="wallpaperResetBtn" type="button">Reset Default</button>
         </div>
+    </div>
+</div>
+
+<!-- MESSAGE INFO MODAL -->
+<div id="messageInfoModal" class="messageInfoModalBackdrop" aria-hidden="true">
+    <div class="messageInfoCard" role="dialog" aria-modal="true" aria-label="Message Info">
+        <div class="messageInfoHeader">
+            <strong>Message Info</strong>
+            <button id="closeMessageInfoModal" class="messageInfoCloseBtn" type="button" aria-label="Close">✕</button>
+        </div>
+        <div id="messageInfoPreview" class="messageInfoPreview"></div>
+        <div id="messageInfoRows" class="messageInfoRows"></div>
+        <div id="messageInfoReactions" class="messageInfoReactions"></div>
+        <div id="messageInfoActions" class="messageInfoActions"></div>
     </div>
 </div>
 

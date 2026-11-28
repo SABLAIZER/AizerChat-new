@@ -17,7 +17,12 @@ import {
 } from
     "https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js";
 
-import { getStorage } from
+import {
+    getStorage,
+    ref as storageRef,
+    uploadBytesResumable,
+    getDownloadURL
+} from
     "https://www.gstatic.com/firebasejs/12.16.0/firebase-storage.js";
 
 // Prevent noisy 1-time transient WebChannel probe console errors on slow 3G/page navigation;
@@ -107,10 +112,46 @@ async function testConnection() {
 }
 testConnection();
 
+export function uploadMediaBlobToStorage(path, blob, onProgress) {
+    return new Promise((resolve, reject) => {
+        const fileRef = storageRef(storage, path);
+        const metadata = blob?.type ? { contentType: blob.type } : undefined;
+        const task = uploadBytesResumable(fileRef, blob, metadata);
+
+        task.on(
+            "state_changed",
+            (snapshot) => {
+                if (typeof onProgress === "function" && snapshot.totalBytes > 0) {
+                    const pct = Math.min(100, Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100));
+                    onProgress(pct, snapshot.bytesTransferred, snapshot.totalBytes);
+                }
+            },
+            (error) => {
+                reject(error);
+            },
+            async () => {
+                try {
+                    const url = await getDownloadURL(task.snapshot.ref);
+                    resolve({
+                        url,
+                        bytesTransferred: task.snapshot.totalBytes,
+                        totalBytes: task.snapshot.totalBytes
+                    });
+                } catch (err) {
+                    reject(err);
+                }
+            }
+        );
+    });
+}
+
 export {
     app,
     auth,
     db,
     storage,
+    storageRef,
+    uploadBytesResumable,
+    getDownloadURL,
     firebaseConfig
 };

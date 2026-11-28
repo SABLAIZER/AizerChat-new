@@ -117,7 +117,7 @@ service cloud.firestore {
           'senderId', 'senderName', 'type', 'text', 'image', 'video', 'thumb', 'mediaItems',
           'audio', 'audioDuration', 'duration',
           'fileData', 'fileName', 'fileSize', 'mode', 'time', 'date',
-          'delivered', 'read', 'opened', 'forwarded', 'edited', 'editedAt',
+          'delivered', 'deliveredAtMs', 'read', 'readAtMs', 'opened', 'forwarded', 'edited', 'editedAt',
           'replyTo', 'replyText', 'replySenderName', 'replyMediaType', 'replyThumb', 'reactions',
           'createdAt', 'createdAtMs'
         ])
@@ -139,7 +139,9 @@ service cloud.firestore {
         && (!('time' in data) || (data.time is string && data.time.size() <= 32))
         && (!('date' in data) || (data.date is string && data.date.size() <= 32))
         && (!('delivered' in data) || data.delivered is bool)
+        && (!('deliveredAtMs' in data) || data.deliveredAtMs is number)
         && (!('read' in data) || data.read is bool)
+        && (!('readAtMs' in data) || data.readAtMs is number)
         && (!('opened' in data) || data.opened is bool)
         && (!('forwarded' in data) || data.forwarded is bool)
         && (!('edited' in data) || data.edited is bool)
@@ -314,7 +316,7 @@ service cloud.firestore {
           && incoming().senderId == existing().senderId
           && incoming().createdAt == existing().createdAt
           && ((existing().senderId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['text', 'edited', 'editedAt']))
-              || incoming().diff(existing()).affectedKeys().hasOnly(['delivered', 'read', 'opened', 'reactions']));
+              || incoming().diff(existing()).affectedKeys().hasOnly(['delivered', 'deliveredAtMs', 'read', 'readAtMs', 'opened', 'reactions']));
         allow delete: if isValidId(chatId)
           && isValidId(messageId)
           && isSignedIn()

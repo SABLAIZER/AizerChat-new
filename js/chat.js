@@ -24,6 +24,7 @@ import {
     OperationType,
     handleFirestoreError,
     registerSnapshotCleanup,
+    uploadMediaBlobToStorage,
     getAdminChatId,
     formatTimeShort,
     getDateLabelFromMs,
@@ -112,6 +113,25 @@ const smsTopupModal = document.getElementById("smsTopupModal");
 const smsModalDesc = document.getElementById("smsModalDesc");
 const smsModalCancel = document.getElementById("smsModalCancel");
 const smsModalBuy = document.getElementById("smsModalBuy");
+
+const mediaUploadProgressBar = document.getElementById("mediaUploadProgressBar");
+const mediaUploadProgressText = document.getElementById("mediaUploadProgressText");
+const mediaUploadProgressPct = document.getElementById("mediaUploadProgressPct");
+const mediaUploadProgressFill = document.getElementById("mediaUploadProgressFill");
+
+const messageInfoModal = document.getElementById("messageInfoModal");
+const closeMessageInfoModal = document.getElementById("closeMessageInfoModal");
+const messageInfoPreview = document.getElementById("messageInfoPreview");
+const messageInfoRows = document.getElementById("messageInfoRows");
+const messageInfoReactions = document.getElementById("messageInfoReactions");
+const messageInfoActions = document.getElementById("messageInfoActions");
+
+const MAX_SINGLE_VIDEO_BYTES = 200 * 1024 * 1024;
+const MAX_VIDEO_BATCH_TOTAL_BYTES = 200 * 1024 * 1024;
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+const MAX_GENERIC_FILE_BYTES = 20 * 1024 * 1024;
+const TARGET_COMPRESSED_VIDEO_BYTES = 50 * 1024 * 1024;
+const MAX_VIDEO_BYTES_PER_MINUTE = 15 * 1024 * 1024;
 
 // =========================================================
 // STATE
@@ -772,6 +792,7 @@ async function persistMessageToChat(targetChatId, payload, recipientUid) {
     const resolvedMode = payload.mode === "text" || payload.mode === "data"
         ? payload.mode
         : (isTextMode() ? "text" : "data");
+    const isAdminChat = targetChatId === getAdminChatId(currentUser.uid);
     const docPayload = {
         ...payload,
         mode: resolvedMode,
@@ -779,7 +800,8 @@ async function persistMessageToChat(targetChatId, payload, recipientUid) {
         senderName: currentUser.name,
         time: payload.time || formatTimeShort(now),
         date: payload.date || getDateLabelFromMs(now),
-        delivered: targetChatId === getAdminChatId(currentUser.uid),
+        delivered: isAdminChat,
+        ...(isAdminChat ? { deliveredAtMs: now } : {}),
         read: false,
         createdAt: serverTimestamp(),
         createdAtMs: now
@@ -787,7 +809,6 @@ async function persistMessageToChat(targetChatId, payload, recipientUid) {
 
     await addDoc(collection(db, "chats", targetChatId, "messages"), docPayload);
 
-    const isAdminChat = targetChatId === getAdminChatId(currentUser.uid);
     const chatUpdate = {
         lastMessage: getMessagePreview(docPayload),
         lastMessageTime: docPayload.time,
@@ -1114,23 +1135,29 @@ function createTinyThumbFromDataUrl(dataUrl, maxDim = 96) {
             resolve("");
             return;
         }
+        const fallbackUrl = /^https?:\/\//i.test(dataUrl) ? dataUrl : "";
         const img = new Image();
+        if (fallbackUrl) img.crossOrigin = "anonymous";
         img.onload = () => {
-            const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-            const w = Math.max(1, Math.round(img.width * scale));
-            const h = Math.max(1, Math.round(img.height * scale));
-            const canvas = document.createElement("canvas");
-            canvas.width = w;
-            canvas.height = h;
-            const ctx = canvas.getContext("2d");
-            if (!ctx) {
-                resolve("");
-                return;
+            try {
+                const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+                const w = Math.max(1, Math.round(img.width * scale));
+                const h = Math.max(1, Math.round(img.height * scale));
+                const canvas = document.createElement("canvas");
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext("2d");
+                if (!ctx) {
+                    resolve(fallbackUrl);
+                    return;
+                }
+                ctx.drawImage(img, 0, 0, w, h);
+                resolve(canvas.toDataURL("image/jpeg", 0.65));
+            } catch {
+                resolve(fallbackUrl);
             }
-            ctx.drawImage(img, 0, 0, w, h);
-            resolve(canvas.toDataURL("image/jpeg", 0.65));
         };
-        img.onerror = () => resolve("");
+        img.onerror = () => resolve(fallbackUrl);
         img.src = dataUrl;
     });
 }
@@ -1240,6 +1267,141 @@ async function deleteMessage(index) {
 // =========================================================
 // MESSAGE ACTION MENU & GESTURES
 // =========================================================
+function formatExactDateTime(ms) {
+    if (!ms || !Number.isFinite(Number(ms))) return "";
+    const d = new Date(Number(ms));
+    const today = new Date();
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const sameDay = (a, b) =>
+        a.getFullYear() === b.getFullYear() &&
+        a.getMonth() === b.getMonth() &&
+        a.getDate() === b.getDate();
+
+    const dayLabel = sameDay(d, today)
+        ? "Today"
+        : sameDay(d, yesterday)
+            ? "Yesterday"
+            : d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+    const timeLabel = d.toLocaleTimeString([], {
+        hour: "numeric",
+        minute: "2-digit",
+        second: "2-digit"
+    });
+    return `${dayLabel}, ${timeLabel}`;
+}
+
+function closeMessageInfoModalUI() {
+    messageInfoModal?.classList.remove("show");
+    if (messageInfoModal) messageInfoModal.setAttribute("aria-hidden", "true");
+}
+
+if (closeMessageInfoModal) closeMessageInfoModal.onclick = closeMessageInfoModalUI;
+if (messageInfoModal) {
+    messageInfoModal.addEventListener("click", (e) => {
+        if (e.target === messageInfoModal) closeMessageInfoModalUI();
+    });
+}
+
+function openMessageInfoModal(index) {
+    const msg = chatHistory[index];
+    if (!msg || !messageInfoModal) return;
+    closeReactionPicker();
+    closeMessageMenu();
+
+    const msgMode = msg.mode === "text" ? "text" : "data";
+    const previewText = msg.text || getMessagePreview(msg) || "Message";
+    if (messageInfoPreview) {
+        messageInfoPreview.className = `messageInfoPreview${msgMode === "text" ? " is-text-mode" : ""}`;
+        messageInfoPreview.innerHTML = `
+            <span>${escapeHTML(previewText)}</span>
+            <span class="messageInfoPreviewMeta">${escapeHTML(msg.time || formatTimeShort(msg.createdAtMs || Date.now()))}</span>
+        `;
+    }
+
+    const readText = msg.readAtMs
+        ? formatExactDateTime(msg.readAtMs)
+        : msg.read
+            ? "Read"
+            : "Not read yet";
+    const deliveredText = msg.deliveredAtMs
+        ? formatExactDateTime(msg.deliveredAtMs)
+        : msg.delivered
+            ? "Delivered"
+            : "Pending";
+    const sentText = msg.createdAtMs ? formatExactDateTime(msg.createdAtMs) : (msg.time || "Sent");
+
+    const doubleTickSvg = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8.5l3 3 6-6"/><path d="M5.8 11.5l1.2 1 7.2-7"/></svg>`;
+    const singleTickSvg = `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.8"/></svg>`;
+
+    if (messageInfoRows) {
+        messageInfoRows.innerHTML = `
+            <div class="messageInfoRow">
+                <div class="messageInfoRowLeft">
+                    <span class="messageInfoTickIcon${msg.read ? " is-read" : ""}">${doubleTickSvg}</span>
+                    <span class="messageInfoRowLabel">Read</span>
+                </div>
+                <span class="messageInfoRowTime">${escapeHTML(readText)}</span>
+            </div>
+            <div class="messageInfoRow">
+                <div class="messageInfoRowLeft">
+                    <span class="messageInfoTickIcon${msg.delivered ? " is-delivered" : ""}">${doubleTickSvg}</span>
+                    <span class="messageInfoRowLabel">Delivered</span>
+                </div>
+                <span class="messageInfoRowTime">${escapeHTML(deliveredText)}</span>
+            </div>
+            <div class="messageInfoRow">
+                <div class="messageInfoRowLeft">
+                    <span class="messageInfoTickIcon">${singleTickSvg}</span>
+                    <span class="messageInfoRowLabel">Sent</span>
+                </div>
+                <span class="messageInfoRowTime">${escapeHTML(sentText)}</span>
+            </div>
+        `;
+    }
+
+    const myUid = currentUser?.uid || "";
+    const msgReactions = msg.reactions || {};
+    if (messageInfoReactions) {
+        messageInfoReactions.innerHTML = reactionOptions
+            .map((r) => {
+                const isMine = Array.isArray(msgReactions[r]) && msgReactions[r].includes(myUid);
+                return `<button type="button" class="messageInfoReactBtn${isMine ? " active" : ""}" data-info-react="${r}" aria-label="React ${r}">${r}</button>`;
+            })
+            .join("");
+        messageInfoReactions.querySelectorAll("[data-info-react]").forEach((btn) => {
+            btn.onclick = () => {
+                toggleReaction(index, btn.getAttribute("data-info-react"));
+                closeMessageInfoModalUI();
+            };
+        });
+    }
+
+    const canEdit = isSentByMe(msg) && !!msg.text;
+    const canDelete = isSentByMe(msg);
+    if (messageInfoActions) {
+        messageInfoActions.innerHTML = `
+            <button type="button" data-info-act="reply">↩️ Reply</button>
+            <button type="button" data-info-act="forward">📤 Forward</button>
+            ${canEdit ? `<button type="button" data-info-act="edit">✏️ Edit</button>` : ""}
+            ${canDelete ? `<button type="button" data-info-act="delete" class="danger">🗑️ Delete</button>` : ""}
+        `;
+        messageInfoActions.querySelectorAll("[data-info-act]").forEach((btn) => {
+            btn.onclick = () => {
+                const act = btn.getAttribute("data-info-act");
+                closeMessageInfoModalUI();
+                if (act === "reply") startReply(index);
+                else if (act === "forward") openForward(index);
+                else if (act === "edit") editMessage(index);
+                else if (act === "delete") deleteMessage(index);
+            };
+        });
+    }
+
+    messageInfoModal.classList.add("show");
+    messageInfoModal.setAttribute("aria-hidden", "false");
+}
+
 function openMessageActions(index) {
     const msg = chatHistory[index];
     if (!msg) return;
@@ -1249,10 +1411,12 @@ function openMessageActions(index) {
     menu.id = "messageActionMenu";
     menu.className = "messageActionMenu";
 
-    const canEdit = isSentByMe(msg) && !!msg.text;
-    const canDelete = isSentByMe(msg);
+    const mine = isSentByMe(msg);
+    const canEdit = mine && !!msg.text;
+    const canDelete = mine;
 
     menu.innerHTML = `
+        ${mine ? `<button data-action="info" type="button">ℹ️ Info</button>` : ""}
         <button data-action="react" type="button">❤️ React</button>
         <button data-action="reply" type="button">↩️ Reply</button>
         <button data-action="forward" type="button">📤 Forward</button>
@@ -1267,7 +1431,8 @@ function openMessageActions(index) {
             e.stopPropagation();
             const action = btn.dataset.action;
             closeMessageMenu();
-            if (action === "react") openReactionPicker(index);
+            if (action === "info") openMessageInfoModal(index);
+            else if (action === "react") openReactionPicker(index);
             else if (action === "reply") startReply(index);
             else if (action === "forward") openForward(index);
             else if (action === "select") enterSelectionMode(index);
@@ -1291,12 +1456,22 @@ const SWIPE_TRIGGER = 42;
 const MAX_SWIPE = 78;
 const LONG_PRESS_TIME = 450;
 
+function handleLongPressAction(index) {
+    const msg = chatHistory[index];
+    if (!msg) return;
+    if (isSentByMe(msg)) {
+        openMessageInfoModal(index);
+    } else {
+        openReactionPicker(index);
+    }
+}
+
 if (messagesEl) {
     messagesEl.addEventListener("contextmenu", (e) => {
         const message = e.target.closest(".message");
         if (!message) return;
         e.preventDefault();
-        openReactionPicker(Number(message.dataset.index));
+        handleLongPressAction(Number(message.dataset.index));
     });
 
     messagesEl.addEventListener("pointerdown", (e) => {
@@ -1311,7 +1486,7 @@ if (messagesEl) {
         clearTimeout(gestureLongPressTimer);
         gestureLongPressTimer = setTimeout(() => {
             if (gestureMessage && !gestureDragging) {
-                openReactionPicker(Number(gestureMessage.dataset.index));
+                handleLongPressAction(Number(gestureMessage.dataset.index));
                 gestureMessage.style.transform = "translateX(0)";
                 gestureMessage = null;
             }
@@ -1645,8 +1820,17 @@ if (fileInput) {
     fileInput.addEventListener("change", function () {
         const file = this.files && this.files[0];
         if (!file) return;
-        if (file.size > 650 * 1024) {
-            showToast("File must be under 650 KB for instant sync.");
+        if (file.type.startsWith("video/")) {
+            if (file.size > MAX_SINGLE_VIDEO_BYTES) {
+                showToast("Video too long, trim?");
+                this.value = "";
+                return;
+            }
+            prepareVideoAttachment(file);
+            return;
+        }
+        if (file.size > MAX_GENERIC_FILE_BYTES) {
+            showToast("File must be under 20 MB.");
             this.value = "";
             return;
         }
@@ -1704,6 +1888,49 @@ function readFileAsDataUrl(file) {
     });
 }
 
+function dataUrlToBlob(dataUrl) {
+    const parts = String(dataUrl).split(",");
+    const mimeMatch = parts[0]?.match(/:(.*?);/);
+    const mime = mimeMatch ? mimeMatch[1] : "image/jpeg";
+    const bin = atob(parts[1] || "");
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) {
+        arr[i] = bin.charCodeAt(i);
+    }
+    return new Blob([arr], { type: mime });
+}
+
+function setMediaUploadProgress(visible, text = "", pct = 0) {
+    if (!mediaUploadProgressBar) return;
+    if (!visible) {
+        mediaUploadProgressBar.hidden = true;
+        return;
+    }
+    mediaUploadProgressBar.hidden = false;
+    if (mediaUploadProgressText) mediaUploadProgressText.textContent = text;
+    const clampedPct = Math.max(0, Math.min(100, Math.round(pct)));
+    if (mediaUploadProgressPct) mediaUploadProgressPct.textContent = `${clampedPct}%`;
+    if (mediaUploadProgressFill) mediaUploadProgressFill.style.width = `${clampedPct}%`;
+}
+
+function sanitizeStorageName(name) {
+    return String(name || "media").replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80);
+}
+
+async function uploadMediaBlob(blob, folder, fileName, onProgress) {
+    const path = `chats/${chatId}/${folder}/${currentUser.uid}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}_${sanitizeStorageName(fileName)}`;
+    try {
+        const res = await uploadMediaBlobToStorage(path, blob, onProgress);
+        return res.url;
+    } catch (storageErr) {
+        // Inline Firestore fallback only for small payloads (< 620 KB) when Storage is unavailable
+        if (blob.size <= 620 * 1024) {
+            return readFileAsDataUrl(blob);
+        }
+        throw storageErr;
+    }
+}
+
 function extractVideoMetaAndThumb(file) {
     return new Promise((resolve) => {
         const objectUrl = URL.createObjectURL(file);
@@ -1712,48 +1939,238 @@ function extractVideoMetaAndThumb(file) {
         video.muted = true;
         video.playsInline = true;
 
-        const finish = (durationStr, thumbUrl) => {
+        const finish = (durationStr, durationSec, width, height, thumbUrl) => {
             URL.revokeObjectURL(objectUrl);
-            resolve({ duration: durationStr, thumb: thumbUrl });
+            resolve({
+                duration: durationStr,
+                durationSec,
+                width,
+                height,
+                thumb: thumbUrl
+            });
         };
 
         video.onloadedmetadata = () => {
-            const durationStr = formatVideoDurationSec(video.duration);
-            const seekTo = Math.min(0.4, Math.max(0, (video.duration || 0) / 3));
+            const durationSec = Number.isFinite(video.duration) ? video.duration : 0;
+            const durationStr = formatVideoDurationSec(durationSec);
+            const rawW = video.videoWidth || 320;
+            const rawH = video.videoHeight || 240;
+            const seekTo = Math.min(0.4, Math.max(0, durationSec / 3));
             video.currentTime = seekTo;
             video.onseeked = () => {
                 try {
                     const maxDim = 480;
-                    const scale = Math.min(1, maxDim / Math.max(video.videoWidth || 1, video.videoHeight || 1));
-                    const w = Math.max(1, Math.round((video.videoWidth || 320) * scale));
-                    const h = Math.max(1, Math.round((video.videoHeight || 240) * scale));
+                    const scale = Math.min(1, maxDim / Math.max(rawW, rawH));
+                    const w = Math.max(1, Math.round(rawW * scale));
+                    const h = Math.max(1, Math.round(rawH * scale));
                     const canvas = document.createElement("canvas");
                     canvas.width = w;
                     canvas.height = h;
                     const ctx = canvas.getContext("2d");
                     if (ctx) {
                         ctx.drawImage(video, 0, 0, w, h);
-                        finish(durationStr, canvas.toDataURL("image/jpeg", 0.7));
+                        finish(durationStr, durationSec, rawW, rawH, canvas.toDataURL("image/jpeg", 0.7));
                         return;
                     }
                 } catch {
                     // Fallback below
                 }
-                finish(durationStr, "");
+                finish(durationStr, durationSec, rawW, rawH, "");
             };
         };
 
-        video.onerror = () => finish("0:00", "");
+        video.onerror = () => finish("0:00", 0, 0, 0, "");
         video.src = objectUrl;
     });
 }
 
-async function prepareImageAttachment(file) {
+async function compressVideoFile(file, meta, onCompressProgress) {
+    const durationSec = Math.max(1, Number(meta?.durationSec || 0));
+    const srcW = Number(meta?.width || 0);
+    const srcH = Number(meta?.height || 0);
+
+    const maxBytesByDuration = Math.min(
+        TARGET_COMPRESSED_VIDEO_BYTES,
+        Math.max(2 * 1024 * 1024, (durationSec / 60) * MAX_VIDEO_BYTES_PER_MINUTE)
+    );
+    const exceeds720p = Math.max(srcW, srcH) > 1280 || Math.min(srcW, srcH) > 720;
+    const exceedsTargetSize = file.size > maxBytesByDuration || file.size > TARGET_COMPRESSED_VIDEO_BYTES;
+
+    if (!exceeds720p && !exceedsTargetSize) {
+        if (file.size > MAX_SINGLE_VIDEO_BYTES) {
+            throw new Error("VIDEO_TOO_LONG_TRIM");
+        }
+        return file;
+    }
+
+    if (typeof MediaRecorder === "undefined") {
+        if (file.size > MAX_SINGLE_VIDEO_BYTES) {
+            throw new Error("VIDEO_TOO_LONG_TRIM");
+        }
+        return file;
+    }
+
+    const mimeCandidates = [
+        "video/webm;codecs=vp9,opus",
+        "video/webm;codecs=vp8,opus",
+        "video/webm",
+        "video/mp4"
+    ];
+    const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || "";
+
+    const objectUrl = URL.createObjectURL(file);
     try {
-        const compressed = await compressImageFile(file, 900, 0.72);
+        const resultBlob = await new Promise((resolve, reject) => {
+            const video = document.createElement("video");
+            video.muted = true;
+            video.playsInline = true;
+            video.preload = "auto";
+            video.src = objectUrl;
+
+            let recorder = null;
+            let rafId = 0;
+            let settled = false;
+
+            const cleanup = () => {
+                cancelAnimationFrame(rafId);
+                try {
+                    video.pause();
+                } catch {
+                    // Ignore
+                }
+                URL.revokeObjectURL(objectUrl);
+            };
+
+            video.onerror = () => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                reject(new Error("Video decode failed"));
+            };
+
+            video.onloadedmetadata = async () => {
+                try {
+                    const w0 = video.videoWidth || 1280;
+                    const h0 = video.videoHeight || 720;
+                    const scale = Math.min(1, 1280 / Math.max(w0, h0), 720 / Math.min(w0, h0));
+                    const outW = Math.max(2, Math.floor((w0 * scale) / 2) * 2);
+                    const outH = Math.max(2, Math.floor((h0 * scale) / 2) * 2);
+
+                    const canvas = document.createElement("canvas");
+                    canvas.width = outW;
+                    canvas.height = outH;
+                    const ctx = canvas.getContext("2d");
+                    if (!ctx || typeof canvas.captureStream !== "function") {
+                        cleanup();
+                        resolve(file);
+                        return;
+                    }
+
+                    const canvasStream = canvas.captureStream(30);
+                    const combinedTracks = [...canvasStream.getVideoTracks()];
+                    try {
+                        const vStream = typeof video.captureStream === "function"
+                            ? video.captureStream()
+                            : typeof video.mozCaptureStream === "function"
+                                ? video.mozCaptureStream()
+                                : null;
+                        if (vStream) {
+                            vStream.getAudioTracks().forEach((t) => combinedTracks.push(t));
+                        }
+                    } catch {
+                        // Ignore cross/unsupported audio track extraction
+                    }
+
+                    const stream = new MediaStream(combinedTracks);
+                    const maxBpsByMin = Math.floor((MAX_VIDEO_BYTES_PER_MINUTE * 8) / 60);
+                    const maxBpsBy50Mb = Math.floor(((TARGET_COMPRESSED_VIDEO_BYTES * 0.94) * 8) / Math.max(1, durationSec));
+                    const targetTotalBps = Math.max(400_000, Math.min(maxBpsByMin, maxBpsBy50Mb));
+                    const videoBitsPerSecond = Math.max(320_000, targetTotalBps - 96_000);
+
+                    const recOptions = mimeType
+                        ? { mimeType, videoBitsPerSecond }
+                        : { videoBitsPerSecond };
+                    recorder = new MediaRecorder(stream, recOptions);
+                    const chunks = [];
+                    recorder.ondataavailable = (ev) => {
+                        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+                    };
+                    recorder.onstop = () => {
+                        if (settled) return;
+                        settled = true;
+                        cleanup();
+                        const outBlob = new Blob(chunks, { type: recorder?.mimeType || "video/webm" });
+                        if (outBlob.size === 0) {
+                            resolve(file);
+                        } else if (outBlob.size > file.size && file.size <= TARGET_COMPRESSED_VIDEO_BYTES) {
+                            resolve(file);
+                        } else {
+                            resolve(outBlob);
+                        }
+                    };
+                    recorder.onerror = () => {
+                        if (settled) return;
+                        settled = true;
+                        cleanup();
+                        resolve(file);
+                    };
+
+                    const drawFrame = () => {
+                        if (settled) return;
+                        if (!video.paused && !video.ended) {
+                            ctx.drawImage(video, 0, 0, outW, outH);
+                            if (typeof onCompressProgress === "function" && durationSec > 0) {
+                                onCompressProgress(Math.min(99, Math.round((video.currentTime / durationSec) * 100)));
+                            }
+                            rafId = requestAnimationFrame(drawFrame);
+                        }
+                    };
+
+                    video.onended = () => {
+                        cancelAnimationFrame(rafId);
+                        ctx.drawImage(video, 0, 0, outW, outH);
+                        if (recorder && recorder.state !== "inactive") {
+                            recorder.stop();
+                        }
+                    };
+
+                    recorder.start(250);
+                    await video.play();
+                    drawFrame();
+                } catch {
+                    if (settled) return;
+                    settled = true;
+                    cleanup();
+                    resolve(file);
+                }
+            };
+        });
+
+        if (resultBlob.size > MAX_SINGLE_VIDEO_BYTES) {
+            throw new Error("VIDEO_TOO_LONG_TRIM");
+        }
+        return resultBlob;
+    } catch (err) {
+        if (err?.message === "VIDEO_TOO_LONG_TRIM") throw err;
+        if (file.size > MAX_SINGLE_VIDEO_BYTES) {
+            throw new Error("VIDEO_TOO_LONG_TRIM");
+        }
+        return file;
+    }
+}
+
+async function prepareImageAttachment(file) {
+    if (file.size > MAX_IMAGE_BYTES) {
+        showToast("Image must be under 20 MB.");
+        if (galleryInput) galleryInput.value = "";
+        return;
+    }
+    try {
+        const compressed = await compressImageFile(file, 1600, 0.82);
         pendingAttachment = {
             type: "image",
             image: compressed,
+            rawFile: file,
             fileName: file.name,
             fileSize: formatFileSize(file.size)
         };
@@ -1764,19 +2181,19 @@ async function prepareImageAttachment(file) {
 }
 
 async function prepareVideoAttachment(file) {
-    if (file.size > 680 * 1024) {
-        showToast("Video must be under 680 KB for instant sync.");
+    if (file.size > MAX_SINGLE_VIDEO_BYTES) {
+        showToast("Video too long, trim?");
         if (galleryInput) galleryInput.value = "";
         return;
     }
     try {
-        const [meta, videoUrl] = await Promise.all([
-            extractVideoMetaAndThumb(file),
-            readFileAsDataUrl(file)
-        ]);
+        const meta = await extractVideoMetaAndThumb(file);
+        const previewUrl = URL.createObjectURL(file);
         pendingAttachment = {
             type: "video",
-            video: videoUrl,
+            rawFile: file,
+            videoPreviewUrl: previewUrl,
+            meta,
             thumb: meta.thumb,
             duration: meta.duration,
             fileName: file.name,
@@ -1790,33 +2207,51 @@ async function prepareVideoAttachment(file) {
 
 async function prepareMediaGroupAttachment(files) {
     try {
-        const limited = files.slice(0, 12);
-        const mediaItems = [];
+        const previewItems = [];
+        const rawEntries = [];
         let totalSize = 0;
 
-        for (const file of limited) {
+        for (const file of files) {
+            if (file.type.startsWith("image/") && file.size > MAX_IMAGE_BYTES) {
+                showToast(`${file.name} exceeds 20 MB image limit.`);
+                continue;
+            }
+            if (file.type.startsWith("video/") && file.size > MAX_SINGLE_VIDEO_BYTES) {
+                showToast("Video too long, trim?");
+                if (galleryInput) galleryInput.value = "";
+                return;
+            }
             totalSize += file.size;
+
             if (file.type.startsWith("video/")) {
-                if (file.size > 600 * 1024) {
-                    showToast(`Skipped ${file.name} (videos in a batch must be under 600 KB).`);
-                    continue;
-                }
-                const [meta, videoUrl] = await Promise.all([
-                    extractVideoMetaAndThumb(file),
-                    readFileAsDataUrl(file)
-                ]);
-                mediaItems.push({
+                const meta = await extractVideoMetaAndThumb(file);
+                const objectUrl = URL.createObjectURL(file);
+                rawEntries.push({
                     kind: "video",
-                    url: videoUrl,
+                    file,
+                    meta,
+                    previewUrl: objectUrl,
+                    thumb: meta.thumb,
+                    duration: meta.duration,
+                    fileName: file.name
+                });
+                previewItems.push({
+                    kind: "video",
+                    url: objectUrl,
                     thumb: meta.thumb,
                     duration: meta.duration,
                     fileName: file.name
                 });
             } else {
-                const maxDim = limited.length > 4 ? 520 : 680;
-                const q = limited.length > 4 ? 0.58 : 0.66;
-                const compressed = await compressImageFile(file, maxDim, q);
-                mediaItems.push({
+                const maxDim = files.length > 4 ? 1080 : 1440;
+                const compressed = await compressImageFile(file, maxDim, 0.78);
+                rawEntries.push({
+                    kind: "image",
+                    file,
+                    compressed,
+                    fileName: file.name
+                });
+                previewItems.push({
                     kind: "image",
                     url: compressed,
                     fileName: file.name
@@ -1824,32 +2259,49 @@ async function prepareMediaGroupAttachment(files) {
             }
         }
 
-        if (mediaItems.length === 0) {
+        if (rawEntries.length === 0) {
             if (galleryInput) galleryInput.value = "";
             return;
         }
-        if (mediaItems.length === 1) {
-            const single = mediaItems[0];
-            pendingAttachment = single.kind === "video"
-                ? {
+
+        const hasVideos = rawEntries.some((entry) => entry.kind === "video");
+        if (rawEntries.length === 1) {
+            const single = rawEntries[0];
+            if (single.kind === "video") {
+                pendingAttachment = {
                     type: "video",
-                    video: single.url,
+                    rawFile: single.file,
+                    videoPreviewUrl: single.previewUrl,
+                    meta: single.meta,
                     thumb: single.thumb,
                     duration: single.duration,
                     fileName: single.fileName,
                     fileSize: formatFileSize(totalSize)
-                }
-                : {
+                };
+            } else {
+                pendingAttachment = {
                     type: "image",
-                    image: single.url,
+                    image: single.compressed,
+                    rawFile: single.file,
                     fileName: single.fileName,
                     fileSize: formatFileSize(totalSize)
                 };
+            }
+        } else if (hasVideos) {
+            // Sequential one-by-one queue for video batches (never all at once)
+            pendingAttachment = {
+                type: "videoBatch",
+                entries: rawEntries,
+                mediaItems: previewItems,
+                fileName: `${rawEntries.length} videos / media selected`,
+                fileSize: formatFileSize(totalSize)
+            };
         } else {
             pendingAttachment = {
                 type: "mediaGroup",
-                mediaItems,
-                fileName: `${mediaItems.length} photos/videos`,
+                entries: rawEntries,
+                mediaItems: previewItems,
+                fileName: `${rawEntries.length} photos`,
                 fileSize: formatFileSize(totalSize)
             };
         }
@@ -1860,18 +2312,30 @@ async function prepareMediaGroupAttachment(files) {
 }
 
 function prepareFileAttachment(file) {
-    const reader = new FileReader();
-    reader.onload = (e) => {
-        pendingAttachment = {
-            type: "file",
-            fileName: file.name,
-            fileSize: formatFileSize(file.size),
-            fileData: e.target.result
+    if (file.size <= 500 * 1024) {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+            pendingAttachment = {
+                type: "file",
+                rawFile: file,
+                fileName: file.name,
+                fileSize: formatFileSize(file.size),
+                fileData: e.target.result
+            };
+            showAttachmentPreview();
         };
-        showAttachmentPreview();
+        reader.onerror = () => showToast("Could not read this file.");
+        reader.readAsDataURL(file);
+        return;
+    }
+
+    pendingAttachment = {
+        type: "file",
+        rawFile: file,
+        fileName: file.name,
+        fileSize: formatFileSize(file.size)
     };
-    reader.onerror = () => showToast("Could not read this file.");
-    reader.readAsDataURL(file);
+    showAttachmentPreview();
 }
 
 function showAttachmentPreview() {
@@ -1880,8 +2344,9 @@ function showAttachmentPreview() {
         if (pendingAttachment.type === "image") {
             attachmentPreviewContent.innerHTML = `<img src="${escapeHTML(pendingAttachment.image)}" alt="Selected image" class="attachmentPreviewImage">`;
         } else if (pendingAttachment.type === "video") {
-            attachmentPreviewContent.innerHTML = `<video src="${escapeHTML(pendingAttachment.video)}" poster="${escapeHTML(pendingAttachment.thumb || "")}" controls playsinline class="attachmentPreviewImage"></video>`;
-        } else if (pendingAttachment.type === "mediaGroup") {
+            const vSrc = pendingAttachment.videoPreviewUrl || pendingAttachment.video || "";
+            attachmentPreviewContent.innerHTML = `<video src="${escapeHTML(vSrc)}" poster="${escapeHTML(pendingAttachment.thumb || "")}" controls playsinline class="attachmentPreviewImage"></video>`;
+        } else if (pendingAttachment.type === "mediaGroup" || pendingAttachment.type === "videoBatch") {
             const items = pendingAttachment.mediaItems.slice(0, 4);
             const overflow = Math.max(0, pendingAttachment.mediaItems.length - 4);
             attachmentPreviewContent.innerHTML = `<div class="attachmentPreviewGrid">${items.map((item, i) => {
@@ -1915,11 +2380,31 @@ function showAttachmentPreview() {
 function closeAttachmentPreviewBox() {
     attachmentPreview?.classList.remove("show");
     if (attachmentCaption) attachmentCaption.value = "";
+    if (pendingAttachment?.videoPreviewUrl) {
+        URL.revokeObjectURL(pendingAttachment.videoPreviewUrl);
+    }
+    if (Array.isArray(pendingAttachment?.entries)) {
+        pendingAttachment.entries.forEach((entry) => {
+            if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl);
+        });
+    }
     pendingAttachment = null;
 }
 
 if (cancelAttachment) cancelAttachment.onclick = closeAttachmentPreviewBox;
 if (closeAttachmentPreview) closeAttachmentPreview.onclick = closeAttachmentPreviewBox;
+
+function buildReplyFields() {
+    if (!replyingTo) return {};
+    const fields = {
+        replyTo: replyingTo.id,
+        replyText: replyingTo.preview
+    };
+    if (replyingTo.senderName) fields.replySenderName = replyingTo.senderName;
+    if (replyingTo.mediaType) fields.replyMediaType = replyingTo.mediaType;
+    if (replyingTo.thumb) fields.replyThumb = replyingTo.thumb;
+    return fields;
+}
 
 if (sendAttachment) {
     sendAttachment.addEventListener("click", async (e) => {
@@ -1931,66 +2416,198 @@ if (sendAttachment) {
             return;
         }
 
-        const allowViewOnce = pendingAttachment.type === "image" || pendingAttachment.type === "file";
-        const isViewOnce = allowViewOnce && viewOnceCheck && viewOnceCheck.checked;
+        const currentPending = pendingAttachment;
+        const allowViewOnce = currentPending.type === "image" || currentPending.type === "file";
+        const isViewOnce = Boolean(allowViewOnce && viewOnceCheck && viewOnceCheck.checked);
         const caption = attachmentCaption ? attachmentCaption.value.trim() : "";
+        const replyFields = buildReplyFields();
 
-        const payload = {
-            type: isViewOnce ? "viewOnce" : pendingAttachment.type,
-            mode: "data",
-            fileName: pendingAttachment.fileName || "",
-            fileSize: pendingAttachment.fileSize || ""
-        };
-
-        if (caption) payload.text = caption;
-
-        if (pendingAttachment.type === "image") {
-            payload.image = pendingAttachment.image;
-        } else if (pendingAttachment.type === "video") {
-            payload.video = pendingAttachment.video;
-            if (pendingAttachment.thumb) payload.thumb = pendingAttachment.thumb;
-            if (pendingAttachment.duration) payload.duration = pendingAttachment.duration;
-        } else if (pendingAttachment.type === "mediaGroup") {
-            payload.mediaItems = pendingAttachment.mediaItems;
-        } else {
-            payload.fileData = pendingAttachment.fileData;
-        }
-        if (isViewOnce) payload.opened = false;
-
-        if (replyingTo) {
-            payload.replyTo = replyingTo.id;
-            payload.replyText = replyingTo.preview;
-            if (replyingTo.senderName) payload.replySenderName = replyingTo.senderName;
-            if (replyingTo.mediaType) payload.replyMediaType = replyingTo.mediaType;
-            if (replyingTo.thumb) payload.replyThumb = replyingTo.thumb;
-        }
-
-        const btn = sendAttachment;
-        btn.disabled = true;
-        btn.textContent = "Sending...";
+        closeAttachmentPreviewBox();
+        if (galleryInput) galleryInput.value = "";
+        if (fileInput) fileInput.value = "";
+        if (cameraInput) cameraInput.value = "";
+        cancelReply();
 
         try {
-            const payloadApproxSize = JSON.stringify(payload).length;
-            if (payloadApproxSize > 940000) {
-                showToast("Media is too large for chat sync. Try fewer items or smaller files.");
-                return;
+            if (currentPending.type === "videoBatch") {
+                const queue = currentPending.entries || [];
+                let cumulativeVideoBytes = 0;
+
+                for (let i = 0; i < queue.length; i += 1) {
+                    const entry = queue[i];
+                    const stepLabel = `Sending ${i + 1}/${queue.length}...`;
+
+                    if (entry.kind === "video") {
+                        setMediaUploadProgress(true, `${stepLabel} Preparing video`, 5);
+                        let compressedBlob;
+                        try {
+                            compressedBlob = await compressVideoFile(entry.file, entry.meta, (pct) => {
+                                setMediaUploadProgress(true, `${stepLabel} Compressing (720p)`, Math.round(pct * 0.45));
+                            });
+                        } catch (vidErr) {
+                            if (vidErr?.message === "VIDEO_TOO_LONG_TRIM") {
+                                showToast("Video too long, trim?");
+                                break;
+                            }
+                            throw vidErr;
+                        }
+
+                        if (compressedBlob.size > MAX_SINGLE_VIDEO_BYTES || cumulativeVideoBytes + compressedBlob.size > MAX_VIDEO_BATCH_TOTAL_BYTES) {
+                            showToast("Video too long, trim?");
+                            break;
+                        }
+                        cumulativeVideoBytes += compressedBlob.size;
+
+                        const videoUrl = await uploadMediaBlob(compressedBlob, "videos", entry.fileName, (pct) => {
+                            setMediaUploadProgress(true, stepLabel, 45 + Math.round(pct * 0.55));
+                        });
+
+                        const msgPayload = {
+                            type: "video",
+                            mode: "data",
+                            video: videoUrl,
+                            fileName: entry.fileName || "video.mp4",
+                            fileSize: formatFileSize(compressedBlob.size),
+                            ...(entry.thumb ? { thumb: entry.thumb } : {}),
+                            ...(entry.duration ? { duration: entry.duration } : {}),
+                            ...(i === 0 && caption ? { text: caption } : {}),
+                            ...(i === 0 ? replyFields : {})
+                        };
+                        await persistMessageToChat(chatId, msgPayload, partnerInfo.uid);
+                    } else {
+                        setMediaUploadProgress(true, stepLabel, 25);
+                        const imgBlob = dataUrlToBlob(entry.compressed);
+                        const imgUrl = await uploadMediaBlob(imgBlob, "images", entry.fileName, (pct) => {
+                            setMediaUploadProgress(true, stepLabel, 25 + Math.round(pct * 0.75));
+                        });
+                        const msgPayload = {
+                            type: "image",
+                            mode: "data",
+                            image: imgUrl,
+                            fileName: entry.fileName || "image.jpg",
+                            fileSize: formatFileSize(entry.file?.size || imgBlob.size),
+                            ...(i === 0 && caption ? { text: caption } : {}),
+                            ...(i === 0 ? replyFields : {})
+                        };
+                        await persistMessageToChat(chatId, msgPayload, partnerInfo.uid);
+                    }
+                }
+            } else if (currentPending.type === "video") {
+                setMediaUploadProgress(true, "Sending 1/1... Compressing (720p)", 8);
+                let compressedBlob;
+                try {
+                    compressedBlob = await compressVideoFile(currentPending.rawFile, currentPending.meta, (pct) => {
+                        setMediaUploadProgress(true, "Sending 1/1... Compressing (720p)", Math.round(pct * 0.45));
+                    });
+                } catch (vidErr) {
+                    if (vidErr?.message === "VIDEO_TOO_LONG_TRIM") {
+                        showToast("Video too long, trim?");
+                        return;
+                    }
+                    throw vidErr;
+                }
+
+                if (compressedBlob.size > MAX_SINGLE_VIDEO_BYTES) {
+                    showToast("Video too long, trim?");
+                    return;
+                }
+
+                const videoUrl = await uploadMediaBlob(compressedBlob, "videos", currentPending.fileName, (pct) => {
+                    setMediaUploadProgress(true, "Sending 1/1...", 45 + Math.round(pct * 0.55));
+                });
+
+                const payload = {
+                    type: "video",
+                    mode: "data",
+                    video: videoUrl,
+                    fileName: currentPending.fileName || "video.mp4",
+                    fileSize: formatFileSize(compressedBlob.size),
+                    ...(currentPending.thumb ? { thumb: currentPending.thumb } : {}),
+                    ...(currentPending.duration ? { duration: currentPending.duration } : {}),
+                    ...(caption ? { text: caption } : {}),
+                    ...replyFields
+                };
+                await persistMessageToChat(chatId, payload, partnerInfo.uid);
+            } else if (currentPending.type === "mediaGroup") {
+                const entries = (currentPending.entries || []).slice(0, 12);
+                const uploadedItems = [];
+                for (let i = 0; i < entries.length; i += 1) {
+                    const entry = entries[i];
+                    const stepLabel = `Sending ${i + 1}/${entries.length}...`;
+                    setMediaUploadProgress(true, stepLabel, 15);
+                    const imgBlob = dataUrlToBlob(entry.compressed);
+                    const url = await uploadMediaBlob(imgBlob, "images", entry.fileName, (pct) => {
+                        setMediaUploadProgress(true, stepLabel, 15 + Math.round(pct * 0.85));
+                    });
+                    uploadedItems.push({
+                        kind: "image",
+                        url,
+                        fileName: entry.fileName
+                    });
+                }
+
+                const payload = {
+                    type: "mediaGroup",
+                    mode: "data",
+                    mediaItems: uploadedItems,
+                    fileName: `${uploadedItems.length} photos`,
+                    fileSize: currentPending.fileSize || "",
+                    ...(caption ? { text: caption } : {}),
+                    ...replyFields
+                };
+                await persistMessageToChat(chatId, payload, partnerInfo.uid);
+            } else if (currentPending.type === "image") {
+                setMediaUploadProgress(true, "Sending image...", 20);
+                const imgBlob = dataUrlToBlob(currentPending.image);
+                const imageUrl = imgBlob.size > 480 * 1024
+                    ? await uploadMediaBlob(imgBlob, "images", currentPending.fileName, (pct) => {
+                        setMediaUploadProgress(true, "Sending image...", 20 + Math.round(pct * 0.8));
+                    })
+                    : currentPending.image;
+
+                const payload = {
+                    type: isViewOnce ? "viewOnce" : "image",
+                    mode: "data",
+                    image: imageUrl,
+                    fileName: currentPending.fileName || "image.jpg",
+                    fileSize: currentPending.fileSize || "",
+                    ...(isViewOnce ? { opened: false } : {}),
+                    ...(caption ? { text: caption } : {}),
+                    ...replyFields
+                };
+                await persistMessageToChat(chatId, payload, partnerInfo.uid);
+            } else {
+                setMediaUploadProgress(true, "Sending file...", 20);
+                const fileDataUrl = currentPending.fileData
+                    ? currentPending.fileData
+                    : await uploadMediaBlob(currentPending.rawFile, "files", currentPending.fileName, (pct) => {
+                        setMediaUploadProgress(true, "Sending file...", 20 + Math.round(pct * 0.8));
+                    });
+
+                const payload = {
+                    type: isViewOnce ? "viewOnce" : "file",
+                    mode: "data",
+                    fileData: fileDataUrl,
+                    fileName: currentPending.fileName || "file",
+                    fileSize: currentPending.fileSize || "",
+                    ...(isViewOnce ? { opened: false } : {}),
+                    ...replyFields
+                };
+                await persistMessageToChat(chatId, payload, partnerInfo.uid);
             }
-            await persistMessageToChat(chatId, payload, partnerInfo.uid);
-            closeAttachmentPreviewBox();
-            if (galleryInput) galleryInput.value = "";
-            if (fileInput) fileInput.value = "";
-            if (cameraInput) cameraInput.value = "";
-            cancelReply();
         } catch (err) {
             try {
                 handleFirestoreError(err, OperationType.CREATE, `chats/${chatId}/messages`);
             } catch {
                 // Structured error already logged
             }
-            showToast("Failed to send attachment (try smaller files).");
+            if (err?.message === "VIDEO_TOO_LONG_TRIM") {
+                showToast("Video too long, trim?");
+            } else {
+                showToast("Failed to send attachment. Check connection and retry.");
+            }
         } finally {
-            btn.disabled = false;
-            btn.textContent = "➤ Send";
+            setMediaUploadProgress(false);
         }
     });
 }
@@ -2261,7 +2878,7 @@ async function toggleVoiceRecording() {
             if (e.data && e.data.size > 0) voiceAudioChunks.push(e.data);
         };
 
-        voiceRecorder.onstop = () => {
+        voiceRecorder.onstop = async () => {
             const elapsed = Math.max(1, Math.floor((Date.now() - voiceRecordingStart) / 1000));
             const duration = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
             const mimeType = voiceRecorder?.mimeType || "audio/webm";
@@ -2272,20 +2889,23 @@ async function toggleVoiceRecording() {
             voiceAudioChunks = [];
 
             if (blob.size === 0) return;
-            if (blob.size > 650 * 1024) {
-                showToast("Voice note too long for instant sync. Keep it shorter.");
+            if (blob.size > MAX_GENERIC_FILE_BYTES) {
+                showToast("Voice note must be under 20 MB.");
                 return;
             }
 
-            const reader = new FileReader();
-            reader.onload = async () => {
+            try {
+                const audioUrl = blob.size > 480 * 1024
+                    ? await uploadMediaBlob(blob, "audio", `voice-${Date.now()}.webm`)
+                    : await readFileAsDataUrl(blob);
                 await persistMessageToChat(
                     chatId,
-                    { type: "audio", audio: reader.result, duration, mode: "data" },
+                    { type: "audio", audio: audioUrl, duration, mode: "data" },
                     partnerInfo.uid
                 );
-            };
-            reader.readAsDataURL(blob);
+            } catch {
+                showToast("Failed to send voice note.");
+            }
         };
 
         voiceRecorder.start();
@@ -2758,10 +3378,14 @@ if (backBtn) {
 // =========================================================
 async function markMessagesRead(docsToMark) {
     if (!currentUser || !chatId) return;
+    const now = Date.now();
     for (const d of docsToMark) {
+        const data = typeof d.data === "function" ? d.data() : {};
         updateDoc(doc(db, "chats", chatId, "messages", d.id), {
             delivered: true,
-            read: true
+            deliveredAtMs: data.deliveredAtMs || now,
+            read: true,
+            readAtMs: data.readAtMs || now
         }).catch(() => {});
     }
     const chatReadUpdate = {

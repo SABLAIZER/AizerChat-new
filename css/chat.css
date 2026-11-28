@@ -3595,6 +3595,318 @@ body.light-mode .message.received .replyInside {
     display:flex;
 }
 
+/* =========================================
+   SEQUENTIAL MEDIA UPLOAD PROGRESS BAR
+========================================= */
 
+.mediaUploadProgressBar{
+    flex-shrink:0;
+    padding:8px 14px 9px;
+    background:rgba(17, 25, 30, .96);
+    border-top:1px solid rgba(255,255,255,.09);
+    display:flex;
+    flex-direction:column;
+    gap:5px;
+    z-index:16;
+}
 
+.mediaUploadProgressBar[hidden]{
+    display:none;
+}
 
+.mediaUploadProgressRow{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:10px;
+}
+
+.mediaUploadProgressText{
+    font-size:12.5px;
+    font-weight:600;
+    color:#FFFFFF;
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+}
+
+.mediaUploadProgressPct{
+    font-size:11.5px;
+    font-weight:700;
+    color:#58A6FF;
+    font-variant-numeric:tabular-nums;
+    flex-shrink:0;
+}
+
+.mediaUploadProgressTrack{
+    width:100%;
+    height:4px;
+    border-radius:999px;
+    background:rgba(255,255,255,.12);
+    overflow:hidden;
+}
+
+.mediaUploadProgressFill{
+    width:0%;
+    height:100%;
+    border-radius:999px;
+    background:#2A7FFF;
+    transition:width .18s ease;
+}
+
+body.textMode .mediaUploadProgressFill{
+    background:#25D366;
+}
+
+body.light-mode .mediaUploadProgressBar{
+    background:#FFFFFF;
+    border-top-color:#E5E7EB;
+}
+
+body.light-mode .mediaUploadProgressText{
+    color:#111B21;
+}
+
+body.light-mode .mediaUploadProgressTrack{
+    background:#E5E7EB;
+}
+
+/* =========================================
+   MESSAGE INFO MODAL
+========================================= */
+
+.messageInfoModalBackdrop{
+    position:fixed;
+    inset:0;
+    z-index:9999;
+    display:none;
+    align-items:flex-end;
+    justify-content:center;
+    padding:16px;
+    background:rgba(0,0,0,.64);
+    backdrop-filter:blur(8px);
+    -webkit-backdrop-filter:blur(8px);
+}
+
+@media (min-width: 640px){
+    .messageInfoModalBackdrop{
+        align-items:center;
+    }
+}
+
+.messageInfoModalBackdrop.show{
+    display:flex;
+}
+
+.messageInfoCard{
+    width:min(100%, 400px);
+    border-radius:24px;
+    background:var(--card, #11191E);
+    border:1px solid var(--line, rgba(255,255,255,.1));
+    box-shadow:0 24px 60px rgba(0,0,0,.52);
+    padding:16px;
+    display:flex;
+    flex-direction:column;
+    gap:12px;
+    color:var(--text, #FFFFFF);
+}
+
+.messageInfoHeader{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:10px;
+}
+
+.messageInfoHeader strong{
+    font-size:16px;
+    font-weight:700;
+}
+
+.messageInfoCloseBtn{
+    width:34px;
+    height:34px;
+    border-radius:50%;
+    border:none;
+    background:rgba(255,255,255,.08);
+    color:inherit;
+    font-size:15px;
+    cursor:pointer;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+}
+
+.messageInfoPreview{
+    padding:10px 12px;
+    border-radius:14px;
+    background:#134E9E;
+    color:#FFFFFF;
+    font-size:13.5px;
+    line-height:1.35;
+    word-break:break-word;
+    display:flex;
+    flex-direction:column;
+    gap:3px;
+}
+
+.messageInfoPreview.is-text-mode{
+    background:#005C4B;
+}
+
+.messageInfoPreviewMeta{
+    font-size:10.5px;
+    color:rgba(255,255,255,.75);
+    align-self:flex-end;
+}
+
+.messageInfoRows{
+    display:flex;
+    flex-direction:column;
+    border-radius:16px;
+    background:rgba(255,255,255,.04);
+    border:1px solid rgba(255,255,255,.08);
+    overflow:hidden;
+}
+
+.messageInfoRow{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:12px;
+    padding:12px 13px;
+}
+
+.messageInfoRow + .messageInfoRow{
+    border-top:1px solid rgba(255,255,255,.07);
+}
+
+.messageInfoRowLeft{
+    display:flex;
+    align-items:center;
+    gap:10px;
+    min-width:0;
+}
+
+.messageInfoTickIcon{
+    width:24px;
+    height:24px;
+    border-radius:50%;
+    background:rgba(255,255,255,.08);
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    color:rgba(255,255,255,.78);
+    flex-shrink:0;
+}
+
+.messageInfoTickIcon.is-read{
+    color:#53BDEB;
+    background:rgba(83,189,235,.15);
+}
+
+.messageInfoTickIcon.is-delivered{
+    color:#FFFFFF;
+}
+
+.messageInfoRowLabel{
+    font-size:13.5px;
+    font-weight:600;
+}
+
+.messageInfoRowTime{
+    font-size:12.5px;
+    font-weight:500;
+    color:rgba(255,255,255,.75);
+    font-variant-numeric:tabular-nums;
+    text-align:right;
+}
+
+.messageInfoReactions{
+    display:flex;
+    align-items:center;
+    justify-content:space-between;
+    gap:6px;
+    padding:4px 2px;
+}
+
+.messageInfoReactBtn{
+    flex:1;
+    height:36px;
+    border:none;
+    border-radius:10px;
+    background:rgba(255,255,255,.06);
+    font-size:17px;
+    cursor:pointer;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    transition:transform .12s ease, background-color .15s ease;
+}
+
+.messageInfoReactBtn.active{
+    background:rgba(42,127,255,.35);
+}
+
+.messageInfoReactBtn:active{
+    transform:scale(1.15);
+}
+
+.messageInfoActions{
+    display:flex;
+    flex-wrap:wrap;
+    gap:8px;
+}
+
+.messageInfoActions button{
+    flex:1;
+    min-width:74px;
+    height:38px;
+    border:none;
+    border-radius:12px;
+    background:rgba(255,255,255,.08);
+    color:inherit;
+    font-size:12.5px;
+    font-weight:600;
+    cursor:pointer;
+}
+
+.messageInfoActions button.danger{
+    color:#FF6B6B;
+}
+
+body.light-mode .messageInfoCard{
+    background:#FFFFFF;
+    border-color:#E5E7EB;
+    color:#111B21;
+}
+
+body.light-mode .messageInfoCloseBtn,
+body.light-mode .messageInfoActions button,
+body.light-mode .messageInfoReactBtn{
+    background:#F3F4F6;
+    color:#111B21;
+}
+
+body.light-mode .messageInfoRows{
+    background:#F8FAFC;
+    border-color:#E5E7EB;
+}
+
+body.light-mode .messageInfoRow + .messageInfoRow{
+    border-top-color:#E5E7EB;
+}
+
+body.light-mode .messageInfoTickIcon{
+    background:#E5E7EB;
+    color:#4B5563;
+}
+
+body.light-mode .messageInfoTickIcon.is-read{
+    background:rgba(37,99,235,.12);
+    color:#2563EB;
+}
+
+body.light-mode .messageInfoRowTime{
+    color:#4B5563;
+}

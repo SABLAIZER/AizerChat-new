@@ -1157,7 +1157,8 @@ async function markIncomingDelivered(chatId, myUid) {
             if (d.senderId && d.senderId !== myUid) {
                 markedAny = true;
                 updateDoc(doc(db, "chats", chatId, "messages", mDoc.id), {
-                    delivered: true
+                    delivered: true,
+                    deliveredAtMs: d.deliveredAtMs || Date.now()
                 }).catch(() => {});
             }
         });
