@@ -182,6 +182,24 @@ let storageBucketUnavailable = false;
 const resolvedChunkMediaCache = new Map();
 let pausedUploadSession = null;
 let activeUploadRunning = false;
+let sharedCompressionAudioCtx = null;
+
+function unlockCompressionAudioContext() {
+    if (typeof window === "undefined") return null;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return null;
+    try {
+        if (!sharedCompressionAudioCtx || sharedCompressionAudioCtx.state === "closed") {
+            sharedCompressionAudioCtx = new AudioCtx();
+        }
+        if (sharedCompressionAudioCtx.state === "suspended") {
+            sharedCompressionAudioCtx.resume().catch(() => {});
+        }
+        return sharedCompressionAudioCtx;
+    } catch {
+        return null;
+    }
+}
 
 // =========================================================
 // HELPERS
@@ -2380,16 +2398,31 @@ async function compressVideoFile(file, meta, onCompressProgress, options = {}) {
     }
 
     const objectUrl = URL.createObjectURL(file);
+    const useDirectCaptureStream = Boolean(options.useDirectCaptureStream);
     try {
         const resultBlob = await new Promise((resolve, reject) => {
             const video = document.createElement("video");
-            video.muted = true;
+            // Keep unmuted when Web Audio / captureStream captures sound;
+            // muting <video> causes captureStream / MediaElementSource to output silence on Chrome/Android.
+            video.muted = !allowAudio;
+            video.volume = 1;
             video.playsInline = true;
+            video.setAttribute("playsinline", "");
+            video.setAttribute("webkit-playsinline", "");
             video.preload = "auto";
-            video.src = objectUrl;
+            video.style.cssText = "position:fixed;left:-9999px;top:-9999px;width:2px;height:2px;opacity:0.001;pointer-events:none;";
+            document.body.appendChild(video);
 
             let recorder = null;
             let activeStream = null;
+            let audioSourceNode = null;
+            let audioDestNode = null;
+            let analyserNode = null;
+            let analyserBuf = null;
+            let silentGainNode = null;
+            let preWiredAudioTracks = [];
+            let capturedAudioSignal = false;
+            let peakAudioDecodedBytes = 0;
             let rafId = 0;
             let vfcId = 0;
             let safetyTimer = 0;
@@ -2397,6 +2430,33 @@ async function compressVideoFile(file, meta, onCompressProgress, options = {}) {
             let stopFallbackTimer = 0;
             let recorderStopping = false;
             let settled = false;
+
+            const wireWebAudioBeforeSrc = async () => {
+                if (!allowAudio || useDirectCaptureStream) return;
+                try {
+                    const audioCtx = unlockCompressionAudioContext();
+                    if (!audioCtx) return;
+                    if (audioCtx.state === "suspended") {
+                        await audioCtx.resume().catch(() => {});
+                    }
+                    if (audioCtx.state === "running") {
+                        audioSourceNode = audioCtx.createMediaElementSource(video);
+                        audioDestNode = audioCtx.createMediaStreamDestination();
+                        analyserNode = audioCtx.createAnalyser();
+                        analyserNode.fftSize = 256;
+                        analyserBuf = new Uint8Array(analyserNode.fftSize);
+                        silentGainNode = audioCtx.createGain();
+                        silentGainNode.gain.value = 0;
+                        audioSourceNode.connect(audioDestNode);
+                        audioSourceNode.connect(analyserNode);
+                        audioSourceNode.connect(silentGainNode);
+                        silentGainNode.connect(audioCtx.destination);
+                        preWiredAudioTracks = audioDestNode.stream.getAudioTracks();
+                    }
+                } catch {
+                    preWiredAudioTracks = [];
+                }
+            };
 
             const stopAllTracks = () => {
                 if (!activeStream) return;
@@ -2433,9 +2493,37 @@ async function compressVideoFile(file, meta, onCompressProgress, options = {}) {
                 cancelFrameLoop();
                 stopAllTracks();
                 try {
+                    audioSourceNode?.disconnect();
+                } catch {
+                    // Ignore
+                }
+                try {
+                    analyserNode?.disconnect();
+                } catch {
+                    // Ignore
+                }
+                try {
+                    silentGainNode?.disconnect();
+                } catch {
+                    // Ignore
+                }
+                try {
+                    audioDestNode?.disconnect();
+                    audioDestNode?.stream?.getTracks().forEach((t) => {
+                        try {
+                            t.stop();
+                        } catch {
+                            // Ignore
+                        }
+                    });
+                } catch {
+                    // Ignore
+                }
+                try {
                     video.pause();
                     video.removeAttribute("src");
                     video.load();
+                    video.remove();
                 } catch {
                     // Ignore
                 }
@@ -2508,7 +2596,16 @@ async function compressVideoFile(file, meta, onCompressProgress, options = {}) {
                     const canvasStream = canvas.captureStream(captureFps);
                     const combinedTracks = [...canvasStream.getVideoTracks()];
                     let hasAudioTrack = false;
-                    if (allowAudio) {
+                    let usedWebAudioCapture = false;
+
+                    if (allowAudio && preWiredAudioTracks.length > 0) {
+                        hasAudioTrack = true;
+                        usedWebAudioCapture = true;
+                        preWiredAudioTracks.forEach((t) => combinedTracks.push(t));
+                    }
+
+                    // Fallback path: direct video.captureStream() audio track (no createMediaElementSource)
+                    if (allowAudio && !hasAudioTrack) {
                         try {
                             const vStream = typeof video.captureStream === "function"
                                 ? video.captureStream()
@@ -2541,25 +2638,76 @@ async function compressVideoFile(file, meta, onCompressProgress, options = {}) {
                         ];
                     const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || "";
 
+                    const maxDirectBytes = storageBucketUnavailable ? 35 * 1024 * 1024 : TARGET_COMPRESSED_VIDEO_BYTES;
+                    const isWebmAudioMuxable = hasAudioTrack && (!mimeType || mimeType.includes("webm"));
+                    if (allowAudio && !isWebmAudioMuxable && file.size <= maxDirectBytes) {
+                        settled = true;
+                        cleanup();
+                        resolve(file);
+                        return;
+                    }
+
                     activeStream = new MediaStream(combinedTracks);
                     const maxBpsByMin = Math.floor((MAX_VIDEO_BYTES_PER_MINUTE * 8) / 60);
                     const maxBpsBy50Mb = Math.floor(((TARGET_COMPRESSED_VIDEO_BYTES * 0.94) * 8) / Math.max(1, effectiveDurationSec));
                     const targetTotalBps = Math.max(400_000, Math.min(maxBpsByMin, maxBpsBy50Mb) * bitrateFactor);
-                    const videoBitsPerSecond = Math.max(280_000, Math.round(targetTotalBps - 96_000));
+                    const audioBitsPerSecond = hasAudioTrack ? 128_000 : 0;
+                    const videoBitsPerSecond = Math.max(280_000, Math.round(targetTotalBps - audioBitsPerSecond));
 
                     const recOptions = mimeType
-                        ? { mimeType, videoBitsPerSecond }
-                        : { videoBitsPerSecond };
+                        ? (hasAudioTrack
+                            ? { mimeType, videoBitsPerSecond, audioBitsPerSecond }
+                            : { mimeType, videoBitsPerSecond })
+                        : (hasAudioTrack
+                            ? { videoBitsPerSecond, audioBitsPerSecond }
+                            : { videoBitsPerSecond });
                     recorder = new MediaRecorder(activeStream, recOptions);
                     const chunks = [];
                     recorder.ondataavailable = (ev) => {
                         if (ev.data && ev.data.size > 0) chunks.push(ev.data);
                     };
 
+                    const sampleAudioActivity = () => {
+                        if (typeof video.webkitAudioDecodedByteCount === "number") {
+                            peakAudioDecodedBytes = Math.max(peakAudioDecodedBytes, video.webkitAudioDecodedByteCount);
+                        }
+                        if (analyserNode && analyserBuf && !capturedAudioSignal) {
+                            analyserNode.getByteTimeDomainData(analyserBuf);
+                            for (let k = 0; k < analyserBuf.length; k += 1) {
+                                if (Math.abs(analyserBuf[k] - 128) > 1) {
+                                    capturedAudioSignal = true;
+                                    break;
+                                }
+                            }
+                        }
+                    };
+
                     const finalizeRecordedChunks = () => {
                         if (settled) return;
                         settled = true;
+                        sampleAudioActivity();
+                        const sourceHasAudio = Boolean(
+                            video.mozHasAudio ||
+                            (video.audioTracks && video.audioTracks.length > 0) ||
+                            peakAudioDecodedBytes > 0
+                        );
+                        const webAudioDroppedSound = Boolean(
+                            allowAudio &&
+                            usedWebAudioCapture &&
+                            sourceHasAudio &&
+                            !capturedAudioSignal
+                        );
                         cleanup();
+
+                        if (webAudioDroppedSound) {
+                            if (file.size <= maxDirectBytes) {
+                                resolve(file);
+                                return;
+                            }
+                            reject(new Error("VIDEO_AUDIO_SILENT"));
+                            return;
+                        }
+
                         const outBlob = new Blob(chunks, { type: recorder?.mimeType || "video/webm" });
                         if (outBlob.size === 0) {
                             if (throwOnStall) {
@@ -2567,7 +2715,7 @@ async function compressVideoFile(file, meta, onCompressProgress, options = {}) {
                             } else {
                                 resolve(file);
                             }
-                        } else if (outBlob.size > file.size && file.size <= TARGET_COMPRESSED_VIDEO_BYTES) {
+                        } else if (outBlob.size > file.size && file.size <= maxDirectBytes) {
                             resolve(file);
                         } else {
                             resolve(outBlob);
@@ -2612,6 +2760,7 @@ async function compressVideoFile(file, meta, onCompressProgress, options = {}) {
                         }
                         if (!video.paused) {
                             ctx.drawImage(video, 0, 0, outW, outH);
+                            sampleAudioActivity();
                             if (typeof onCompressProgress === "function" && effectiveDurationSec > 0) {
                                 onCompressProgress(Math.min(99, Math.round((video.currentTime / effectiveDurationSec) * 100)));
                             }
@@ -2629,6 +2778,7 @@ async function compressVideoFile(file, meta, onCompressProgress, options = {}) {
                     let stallSeconds = 0;
                     watchdogTimer = setInterval(() => {
                         if (settled || recorderStopping) return;
+                        sampleAudioActivity();
                         if (video.ended || (effectiveDurationSec > 0 && video.currentTime >= effectiveDurationSec - 0.05 && stallSeconds >= 1)) {
                             triggerRecorderStop();
                             return;
@@ -2651,13 +2801,20 @@ async function compressVideoFile(file, meta, onCompressProgress, options = {}) {
                         }
                     }, 1000);
 
-                    recorder.start(1000);
                     await video.play();
+                    ctx.drawImage(video, 0, 0, outW, outH);
+                    recorder.start(250);
                     drawFrame();
                 } catch {
                     failOrFallback("VIDEO_COMPRESSION_FAILED");
                 }
             };
+
+            wireWebAudioBeforeSrc().finally(() => {
+                if (!settled) {
+                    video.src = objectUrl;
+                }
+            });
         });
 
         if (resultBlob.size > MAX_SINGLE_VIDEO_BYTES) {
@@ -2675,15 +2832,20 @@ async function compressVideoFile(file, meta, onCompressProgress, options = {}) {
 }
 
 async function compressVideoWithRetry(file, meta, onCompressProgress, stepLabel = "Sending 1/1...", onStatusLabel = null) {
+    const maxDirectBytes = storageBucketUnavailable ? 35 * 1024 * 1024 : TARGET_COMPRESSED_VIDEO_BYTES;
     const presets = [
         { maxDim: 1280, maxMinDim: 720, fps: 30, bitrateFactor: 1.0, allowAudio: true, throwOnStall: true },
         { maxDim: 854, maxMinDim: 480, fps: 24, bitrateFactor: 0.72, allowAudio: true, throwOnStall: true },
-        { maxDim: 854, maxMinDim: 480, fps: 24, bitrateFactor: 0.6, allowAudio: false, throwOnStall: true }
+        { maxDim: 854, maxMinDim: 480, fps: 24, bitrateFactor: 0.58, allowAudio: true, throwOnStall: true }
     ];
 
     let lastErr = null;
     for (let idx = 0; idx < presets.length; idx += 1) {
         const attempt = idx + 1;
+        if (attempt === 3 && file.size <= maxDirectBytes) {
+            // Preserve original file + sound if 2 compression attempts stalled and file already fits upload limit
+            return file;
+        }
         if (attempt > 1) {
             const backoffMs = attempt === 2 ? 600 : 1400;
             if (typeof onStatusLabel === "function") {
@@ -2698,11 +2860,12 @@ async function compressVideoWithRetry(file, meta, onCompressProgress, stepLabel 
             if (err?.message === "VIDEO_TOO_LONG_TRIM") {
                 throw err;
             }
+            if (err?.message === "VIDEO_AUDIO_SILENT" && presets[idx + 1]) {
+                presets[idx + 1] = { ...presets[idx + 1], useDirectCaptureStream: true };
+            }
         }
     }
 
-    // Final graceful fallback to original file only if it can be uploaded directly within active limits
-    const maxDirectBytes = storageBucketUnavailable ? 35 * 1024 * 1024 : TARGET_COMPRESSED_VIDEO_BYTES;
     if (file.size <= maxDirectBytes) {
         return file;
     }
@@ -3270,6 +3433,7 @@ async function runVideoUploadSession(session) {
 if (mediaUploadResumeBtn) {
     mediaUploadResumeBtn.addEventListener("click", () => {
         if (!pausedUploadSession || activeUploadRunning) return;
+        unlockCompressionAudioContext();
         runVideoUploadSession(pausedUploadSession);
     });
 }
@@ -3290,6 +3454,7 @@ if (sendAttachment) {
             closeAttachmentPreviewBox(false);
             return;
         }
+        unlockCompressionAudioContext();
 
         if (pausedUploadSession && !activeUploadRunning) {
             dismissPausedUploadSession();
@@ -3467,7 +3632,7 @@ function openMediaGroupViewer(index, startIndex = 0) {
         const isChunked = isChunkedMediaUrl(item.url);
         const directUrl = isChunked ? (resolvedChunkMediaCache.get(item.url) || "") : item.url;
         const mediaMarkup = item.kind === "video"
-            ? `<video src="${escapeHTML(directUrl)}" poster="${escapeHTML(item.thumb || "")}" controls autoplay playsinline class="imageViewerImage"></video>`
+            ? `<video src="${escapeHTML(directUrl)}" poster="${escapeHTML(item.thumb || "")}" controls ${directUrl ? "autoplay" : ""} playsinline class="imageViewerImage"></video>`
             : `<img src="${escapeHTML(directUrl)}" class="imageViewerImage" alt="Shared media">`;
         const navMarkup = items.length > 1
             ? `<button class="imageViewerNavBtn prev" type="button" aria-label="Previous">‹</button><button class="imageViewerNavBtn next" type="button" aria-label="Next">›</button>`
@@ -3492,6 +3657,15 @@ function openMediaGroupViewer(index, startIndex = 0) {
             </div>
         `;
 
+        const activeMediaEl = viewer.querySelector(".imageViewerImage");
+        if (item.kind === "video" && activeMediaEl) {
+            activeMediaEl.muted = false;
+            activeMediaEl.volume = 1;
+            if (directUrl && typeof activeMediaEl.play === "function") {
+                activeMediaEl.play().catch(() => {});
+            }
+        }
+
         if (isChunked && !directUrl) {
             const targetIdx = currentIdx;
             resolveChunkedMediaUrl(item.url).then((resolved) => {
@@ -3499,8 +3673,12 @@ function openMediaGroupViewer(index, startIndex = 0) {
                 const mediaEl = viewer.querySelector(".imageViewerImage");
                 if (mediaEl) {
                     mediaEl.src = resolved;
-                    if (item.kind === "video" && typeof mediaEl.play === "function") {
-                        mediaEl.play().catch(() => {});
+                    if (item.kind === "video") {
+                        mediaEl.muted = false;
+                        mediaEl.volume = 1;
+                        if (typeof mediaEl.play === "function") {
+                            mediaEl.play().catch(() => {});
+                        }
                     }
                 }
                 const dlEl = viewer.querySelector(".imageViewerDownload");
@@ -3685,8 +3863,21 @@ async function toggleVoiceRecording() {
 
     try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        const options = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-            ? { mimeType: "audio/webm;codecs=opus", audioBitsPerSecond: 24000 }
+        const supportedMimes = [
+            "audio/webm;codecs=opus",
+            "audio/webm",
+            "audio/mp4",
+            "audio/ogg;codecs=opus"
+        ];
+        const chosenMime = supportedMimes.find((mime) => {
+            try {
+                return MediaRecorder.isTypeSupported(mime);
+            } catch {
+                return false;
+            }
+        }) || "";
+        const options = chosenMime
+            ? { mimeType: chosenMime, audioBitsPerSecond: 32000 }
             : undefined;
         voiceRecorder = options ? new MediaRecorder(stream, options) : new MediaRecorder(stream);
         voiceAudioChunks = [];
@@ -3698,9 +3889,9 @@ async function toggleVoiceRecording() {
         };
 
         voiceRecorder.onstop = async () => {
-            const elapsed = Math.max(1, Math.floor((Date.now() - voiceRecordingStart) / 1000));
+            const elapsed = Math.max(1, Math.round((Date.now() - voiceRecordingStart) / 1000));
             const duration = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
-            const mimeType = voiceRecorder?.mimeType || "audio/webm";
+            const mimeType = voiceRecorder?.mimeType || chosenMime || "audio/webm";
             const blob = new Blob(voiceAudioChunks, { type: mimeType });
 
             stream.getTracks().forEach((t) => t.stop());
@@ -3714,20 +3905,31 @@ async function toggleVoiceRecording() {
             }
 
             try {
+                const msgRef = doc(collection(db, "chats", chatId, "messages"));
+                const ext = mimeType.includes("mp4") ? "m4a" : mimeType.includes("ogg") ? "ogg" : "webm";
                 const audioUrl = blob.size > 480 * 1024
-                    ? await uploadMediaBlob(blob, "audio", `voice-${Date.now()}.webm`)
+                    ? await uploadMediaBlobWithRetry(
+                        blob,
+                        "audio",
+                        `voice-${Date.now()}.${ext}`,
+                        undefined,
+                        msgRef.id,
+                        "aud",
+                        { uploadedChunks: [], needsServerSync: false }
+                    )
                     : await readFileAsDataUrl(blob);
                 await persistMessageToChat(
                     chatId,
                     { type: "audio", audio: audioUrl, duration, mode: "data" },
-                    partnerInfo.uid
+                    partnerInfo.uid,
+                    msgRef.id
                 );
             } catch {
                 showToast("Failed to send voice note.");
             }
         };
 
-        voiceRecorder.start();
+        voiceRecorder.start(250);
         voiceRecordingTimer = setInterval(() => {
             if (sendBtn && voiceRecording) {
                 const sec = Math.floor((Date.now() - voiceRecordingStart) / 1000);
@@ -3743,6 +3945,8 @@ async function toggleVoiceRecording() {
     }
 }
 
+const handleVoiceAction = toggleVoiceRecording;
+
 function stopVoiceRecording() {
     if (!voiceRecorder || !voiceRecording) return;
     voiceRecording = false;
@@ -3754,28 +3958,36 @@ function stopVoiceRecording() {
     }
 }
 
-function playVoiceMessage(audioData, button) {
+async function playVoiceMessage(audioData, button) {
     if (!audioData) return;
+    const isSameSource = currentVoiceAudio && currentVoiceAudio.datasetSrc === audioData;
     if (currentVoiceAudio && !currentVoiceAudio.paused) {
         currentVoiceAudio.pause();
         currentVoiceAudio.currentTime = 0;
         document.querySelectorAll(".voicePlayBtn").forEach((b) => (b.textContent = "▶"));
     }
-    if (currentVoiceAudio && currentVoiceAudio.src === audioData) {
+    if (isSameSource) {
         currentVoiceAudio = null;
         return;
     }
-    const audio = new Audio(audioData);
-    currentVoiceAudio = audio;
-    if (button) button.textContent = "⏸";
-    audio.onended = () => {
+    try {
+        const resolvedUrl = await resolveChunkedMediaUrl(audioData);
+        if (!resolvedUrl) return;
+        const audio = new Audio(resolvedUrl);
+        audio.datasetSrc = audioData;
+        currentVoiceAudio = audio;
+        if (button) button.textContent = "⏸";
+        audio.onended = () => {
+            if (button) button.textContent = "▶";
+            if (currentVoiceAudio === audio) {
+                currentVoiceAudio = null;
+            }
+        };
+        await audio.play();
+    } catch {
         if (button) button.textContent = "▶";
         currentVoiceAudio = null;
-    };
-    audio.play().catch(() => {
-        if (button) button.textContent = "▶";
-        currentVoiceAudio = null;
-    });
+    }
 }
 
 // =========================================================

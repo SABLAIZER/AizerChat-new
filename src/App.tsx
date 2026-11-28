@@ -21,6 +21,7 @@ import {
   MicOff,
   Palette,
   Paperclip,
+  Pause,
   Phone,
   PhoneOff,
   Play,
@@ -78,6 +79,9 @@ interface ChatMessage {
   viewOnce?: boolean;
   viewOnceOpened?: boolean;
   fileName?: string;
+  audioUrl?: string;
+  audioDuration?: string;
+  audioDurationSec?: number;
   reactions?: Record<string, ReactionEntry>;
 }
 
@@ -204,6 +208,25 @@ function formatVideoDuration(seconds: number): string {
   return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
+const VOICE_WAVEFORM_HEIGHTS = [10, 18, 13, 24, 19, 12, 22, 26, 15, 20, 14, 23, 17, 11];
+
+function blobToPlayableAudioUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      if (typeof reader.result === 'string' && reader.result.startsWith('data:')) {
+        resolve(reader.result);
+      } else {
+        resolve(URL.createObjectURL(blob));
+      }
+    };
+    reader.onerror = () => {
+      resolve(URL.createObjectURL(blob));
+    };
+    reader.readAsDataURL(blob);
+  });
+}
+
 interface ReactVideoMeta {
   duration: string;
   durationSec: number;
@@ -277,6 +300,25 @@ function extractReactVideoMeta(file: File): Promise<ReactVideoMeta> {
   });
 }
 
+let sharedReactAudioCtx: AudioContext | null = null;
+
+function getReactAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!AudioCtx) return null;
+  try {
+    if (!sharedReactAudioCtx || sharedReactAudioCtx.state === 'closed') {
+      sharedReactAudioCtx = new AudioCtx();
+    }
+    if (sharedReactAudioCtx.state === 'suspended') {
+      sharedReactAudioCtx.resume().catch(() => {});
+    }
+    return sharedReactAudioCtx;
+  } catch {
+    return null;
+  }
+}
+
 async function compressReactVideoFile(
   file: File,
   meta: ReactVideoMeta,
@@ -307,20 +349,20 @@ async function compressReactVideoFile(
     return file;
   }
 
-  const mimeCandidates = [
-    'video/webm;codecs=vp8',
-    'video/webm',
-    'video/mp4',
-  ];
-  const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
   const objectUrl = URL.createObjectURL(file);
+  const useDirectCaptureStream = Boolean((options as { useDirectCaptureStream?: boolean } | undefined)?.useDirectCaptureStream);
 
   const out = await new Promise<Blob>((resolve, reject) => {
     const video = document.createElement('video');
-    video.muted = true;
+    video.muted = false;
+    video.volume = 1;
     video.playsInline = true;
+    video.setAttribute('playsinline', '');
+    video.setAttribute('webkit-playsinline', '');
     video.preload = 'auto';
-    video.src = objectUrl;
+    video.style.cssText =
+      'position:fixed;left:-9999px;top:-9999px;width:2px;height:2px;opacity:0.001;pointer-events:none;';
+    document.body.appendChild(video);
 
     let raf = 0;
     let safetyTimer = 0;
@@ -329,6 +371,41 @@ async function compressReactVideoFile(
     let recorderStopping = false;
     let settled = false;
     let activeStream: MediaStream | null = null;
+    let audioSourceNode: MediaElementAudioSourceNode | null = null;
+    let audioDestNode: MediaStreamAudioDestinationNode | null = null;
+    let analyserNode: AnalyserNode | null = null;
+    let analyserBuf: Uint8Array<ArrayBuffer> | null = null;
+    let silentGainNode: GainNode | null = null;
+    let preWiredAudioTracks: MediaStreamTrack[] = [];
+    let capturedAudioSignal = false;
+    let peakAudioDecodedBytes = 0;
+
+    const wireWebAudioBeforeSrc = async () => {
+      if (useDirectCaptureStream) return;
+      try {
+        const audioCtx = getReactAudioContext();
+        if (!audioCtx) return;
+        if (audioCtx.state === 'suspended') {
+          await audioCtx.resume().catch(() => {});
+        }
+        if (audioCtx.state === 'running') {
+          audioSourceNode = audioCtx.createMediaElementSource(video);
+          audioDestNode = audioCtx.createMediaStreamDestination();
+          analyserNode = audioCtx.createAnalyser();
+          analyserNode.fftSize = 256;
+          analyserBuf = new Uint8Array(analyserNode.fftSize);
+          silentGainNode = audioCtx.createGain();
+          silentGainNode.gain.value = 0;
+          audioSourceNode.connect(audioDestNode);
+          audioSourceNode.connect(analyserNode);
+          audioSourceNode.connect(silentGainNode);
+          silentGainNode.connect(audioCtx.destination);
+          preWiredAudioTracks = audioDestNode.stream.getAudioTracks();
+        }
+      } catch {
+        preWiredAudioTracks = [];
+      }
+    };
 
     const cleanup = () => {
       window.clearTimeout(safetyTimer);
@@ -345,9 +422,37 @@ async function compressReactVideoFile(
         });
       }
       try {
+        audioSourceNode?.disconnect();
+      } catch {
+        // Ignore
+      }
+      try {
+        analyserNode?.disconnect();
+      } catch {
+        // Ignore
+      }
+      try {
+        silentGainNode?.disconnect();
+      } catch {
+        // Ignore
+      }
+      try {
+        audioDestNode?.disconnect();
+        audioDestNode?.stream?.getTracks().forEach((t) => {
+          try {
+            t.stop();
+          } catch {
+            // Ignore
+          }
+        });
+      } catch {
+        // Ignore
+      }
+      try {
         video.pause();
         video.removeAttribute('src');
         video.load();
+        video.remove();
       } catch {
         // Ignore
       }
@@ -421,22 +526,111 @@ async function compressReactVideoFile(
         }
 
         const streamTracks = [...canvas.captureStream(fps).getVideoTracks()];
+        let hasAudioTrack = false;
+        let usedWebAudioCapture = false;
+        if (preWiredAudioTracks.length > 0) {
+          hasAudioTrack = true;
+          usedWebAudioCapture = true;
+          preWiredAudioTracks.forEach((t) => streamTracks.push(t));
+        }
+        if (!hasAudioTrack) {
+          try {
+            const capVideo = video as HTMLVideoElement & {
+              captureStream?: () => MediaStream;
+              mozCaptureStream?: () => MediaStream;
+            };
+            const vStream =
+              typeof capVideo.captureStream === 'function'
+                ? capVideo.captureStream()
+                : typeof capVideo.mozCaptureStream === 'function'
+                ? capVideo.mozCaptureStream()
+                : null;
+            if (vStream) {
+              const vAudio = vStream.getAudioTracks();
+              if (vAudio.length > 0) {
+                hasAudioTrack = true;
+                vAudio.forEach((t) => streamTracks.push(t));
+              }
+            }
+          } catch {
+            // Ignore captureStream fallback error
+          }
+        }
+
+        const mimeCandidates = hasAudioTrack
+          ? ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm', 'video/mp4']
+          : ['video/webm;codecs=vp8', 'video/webm', 'video/mp4'];
+        const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+
+        const isWebmAudioMuxable = hasAudioTrack && (!mimeType || mimeType.includes('webm'));
+        if (!isWebmAudioMuxable && file.size <= TARGET_COMPRESSED_VIDEO_BYTES) {
+          settled = true;
+          cleanup();
+          resolve(file);
+          return;
+        }
+
         activeStream = new MediaStream(streamTracks);
         const maxBpsMin = Math.floor((MAX_VIDEO_BYTES_PER_MINUTE * 8) / 60);
         const maxBps50 = Math.floor((TARGET_COMPRESSED_VIDEO_BYTES * 0.94 * 8) / Math.max(1, effectiveDurationSec));
-        const videoBitsPerSecond = Math.max(280_000, Math.round(Math.min(maxBpsMin, maxBps50) * bitrateFactor - 96_000));
+        const audioBitsPerSecond = hasAudioTrack ? 128_000 : 0;
+        const videoBitsPerSecond = Math.max(
+          280_000,
+          Math.round(Math.min(maxBpsMin, maxBps50) * bitrateFactor - audioBitsPerSecond)
+        );
 
-        const recorder = mimeType
-          ? new MediaRecorder(activeStream, { mimeType, videoBitsPerSecond })
-          : new MediaRecorder(activeStream, { videoBitsPerSecond });
+        const recOptions: MediaRecorderOptions = mimeType
+          ? hasAudioTrack
+            ? { mimeType, videoBitsPerSecond, audioBitsPerSecond }
+            : { mimeType, videoBitsPerSecond }
+          : hasAudioTrack
+          ? { videoBitsPerSecond, audioBitsPerSecond }
+          : { videoBitsPerSecond };
+        const recorder = new MediaRecorder(activeStream, recOptions);
         const chunks: BlobPart[] = [];
         recorder.ondataavailable = (ev) => {
           if (ev.data && ev.data.size > 0) chunks.push(ev.data);
         };
+        const sampleAudioActivity = () => {
+          const decodedBytes = (video as HTMLVideoElement & { webkitAudioDecodedByteCount?: number }).webkitAudioDecodedByteCount;
+          if (typeof decodedBytes === 'number') {
+            peakAudioDecodedBytes = Math.max(peakAudioDecodedBytes, decodedBytes);
+          }
+          if (analyserNode && analyserBuf && !capturedAudioSignal) {
+            analyserNode.getByteTimeDomainData(analyserBuf);
+            for (let k = 0; k < analyserBuf.length; k += 1) {
+              if (Math.abs(analyserBuf[k] - 128) > 1) {
+                capturedAudioSignal = true;
+                break;
+              }
+            }
+          }
+        };
         const finalize = () => {
           if (settled) return;
           settled = true;
+          sampleAudioActivity();
+          const vWithMeta = video as HTMLVideoElement & {
+            mozHasAudio?: boolean;
+            audioTracks?: { length: number };
+          };
+          const sourceHasAudio = Boolean(
+            vWithMeta.mozHasAudio ||
+            (vWithMeta.audioTracks && vWithMeta.audioTracks.length > 0) ||
+            peakAudioDecodedBytes > 0
+          );
+          const webAudioDroppedSound = Boolean(
+            usedWebAudioCapture && sourceHasAudio && !capturedAudioSignal
+          );
           cleanup();
+          if (webAudioDroppedSound) {
+            if (file.size <= TARGET_COMPRESSED_VIDEO_BYTES) {
+              resolve(file);
+              return;
+            }
+            reject(new Error('VIDEO_AUDIO_SILENT'));
+            return;
+          }
           const blob = new Blob(chunks, { type: recorder.mimeType || 'video/webm' });
           if (blob.size === 0) {
             if (throwOnStall) {
@@ -485,6 +679,7 @@ async function compressReactVideoFile(
           }
           if (!video.paused) {
             ctx.drawImage(video, 0, 0, outW, outH);
+            sampleAudioActivity();
             if (onProgress && effectiveDurationSec > 0) {
               onProgress(Math.min(99, Math.round((video.currentTime / effectiveDurationSec) * 100)));
             }
@@ -497,6 +692,7 @@ async function compressReactVideoFile(
         let stallSeconds = 0;
         watchdogTimer = window.setInterval(() => {
           if (settled || recorderStopping) return;
+          sampleAudioActivity();
           if (video.ended || (effectiveDurationSec > 0 && video.currentTime >= effectiveDurationSec - 0.05 && stallSeconds >= 1)) {
             triggerStop();
             return;
@@ -519,13 +715,20 @@ async function compressReactVideoFile(
           }
         }, 1000);
 
-        recorder.start(1000);
         await video.play();
+        ctx.drawImage(video, 0, 0, outW, outH);
+        recorder.start(250);
         tick();
       } catch {
         failOrFallback('VIDEO_COMPRESSION_FAILED');
       }
     };
+
+    wireWebAudioBeforeSrc().finally(() => {
+      if (!settled) {
+        video.src = objectUrl;
+      }
+    });
   });
 
   if (out.size > MAX_SINGLE_VIDEO_BYTES) {
@@ -540,7 +743,14 @@ async function compressReactVideoWithRetry(
   onProgress?: (pct: number) => void,
   onAttemptChange?: (attempt: number) => void
 ): Promise<Blob> {
-  const presets = [
+  const presets: {
+    maxDim: number;
+    maxMinDim: number;
+    fps: number;
+    bitrateFactor: number;
+    throwOnStall: boolean;
+    useDirectCaptureStream?: boolean;
+  }[] = [
     { maxDim: 1280, maxMinDim: 720, fps: 30, bitrateFactor: 1.0, throwOnStall: true },
     { maxDim: 854, maxMinDim: 480, fps: 24, bitrateFactor: 0.72, throwOnStall: true },
     { maxDim: 854, maxMinDim: 480, fps: 24, bitrateFactor: 0.6, throwOnStall: true },
@@ -556,6 +766,9 @@ async function compressReactVideoWithRetry(
     } catch (err) {
       lastErr = err;
       if (err instanceof Error && err.message === 'VIDEO_TOO_LONG_TRIM') throw err;
+      if (err instanceof Error && err.message === 'VIDEO_AUDIO_SILENT' && presets[i + 1]) {
+        presets[i + 1] = { ...presets[i + 1], useDirectCaptureStream: true };
+      }
     }
   }
   if (file.size <= TARGET_COMPRESSED_VIDEO_BYTES) {
@@ -746,6 +959,9 @@ export default function App() {
   const [replyingTo, setReplyingTo] = useState<ChatMessage | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [playingAudioMsgId, setPlayingAudioMsgId] = useState<string | null>(null);
+  const [audioProgressMap, setAudioProgressMap] = useState<Record<string, number>>({});
   const [backNotice, setBackNotice] = useState(false);
   const [reactionPickerMsgId, setReactionPickerMsgId] = useState<string | null>(null);
   const [viewerState, setViewerState] = useState<{
@@ -791,6 +1007,40 @@ export default function App() {
   const reactionPickerRef = useRef<HTMLDivElement | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const pressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<BlobPart[]>([]);
+  const audioStreamRef = useRef<MediaStream | null>(null);
+  const recordingStartRef = useRef<number>(0);
+  const recordingIntervalRef = useRef<number | null>(null);
+  const voiceAudioPlayerRef = useRef<{ msgId: string; audio: HTMLAudioElement } | null>(null);
+  const playbackRafRef = useRef<number | null>(null);
+
+  // Release active microphone or voice playback resources on unmount
+  useEffect(() => {
+    return () => {
+      if (playbackRafRef.current !== null) {
+        window.cancelAnimationFrame(playbackRafRef.current);
+        playbackRafRef.current = null;
+      }
+      if (recordingIntervalRef.current !== null) {
+        window.clearInterval(recordingIntervalRef.current);
+        recordingIntervalRef.current = null;
+      }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // Ignore recorder cleanup failure
+        }
+      }
+      audioStreamRef.current?.getTracks().forEach((track) => track.stop());
+      audioStreamRef.current = null;
+      if (voiceAudioPlayerRef.current) {
+        voiceAudioPlayerRef.current.audio.pause();
+        voiceAudioPlayerRef.current = null;
+      }
+    };
+  }, []);
 
   // Sync Text/Data send mode controlled from Home Page via localStorage
   useEffect(() => {
@@ -999,7 +1249,14 @@ export default function App() {
       replyQuote = {
         id: replyingTo.id,
         senderName: senderLabel,
-        text: replyingTo.text || replyingTo.fileName || (mediaType === 'video' ? 'Video' : 'Photo'),
+        text:
+          replyingTo.text ||
+          replyingTo.fileName ||
+          (replyingTo.audioUrl
+            ? `Voice message (${replyingTo.audioDuration || '0:00'})`
+            : mediaType === 'video'
+            ? 'Video'
+            : 'Photo'),
         ...(mediaType ? { mediaType, thumbUrl } : {}),
       };
     }
@@ -1031,25 +1288,253 @@ export default function App() {
     }
   };
 
-  const handleVoiceAction = () => {
+  const handleVoiceAction = async () => {
     if (isRecording) {
-      const currentMode = readStoredMode();
-      setSendMode(currentMode);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `msg-${Date.now()}`,
+      if (recordingIntervalRef.current !== null) {
+        window.clearInterval(recordingIntervalRef.current);
+        recordingIntervalRef.current = null;
+      }
+      setIsRecording(false);
+      setRecordingSeconds(0);
+      const activeRecorder = mediaRecorderRef.current;
+      if (activeRecorder && activeRecorder.state !== 'inactive') {
+        activeRecorder.stop();
+      } else {
+        audioStreamRef.current?.getTracks().forEach((track) => track.stop());
+        audioStreamRef.current = null;
+        mediaRecorderRef.current = null;
+      }
+      return;
+    }
+
+    if (
+      !navigator.mediaDevices ||
+      !navigator.mediaDevices.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      showMediaNotice('Voice recording is not supported on this browser.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferredMimeTypes = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/mp4',
+        'audio/ogg;codecs=opus',
+      ];
+      const chosenMimeType =
+        preferredMimeTypes.find((type) => {
+          try {
+            return MediaRecorder.isTypeSupported(type);
+          } catch {
+            return false;
+          }
+        }) || '';
+
+      const recorder = chosenMimeType
+        ? new MediaRecorder(stream, { mimeType: chosenMimeType, audioBitsPerSecond: 32000 })
+        : new MediaRecorder(stream);
+
+      audioStreamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+      audioChunksRef.current = [];
+      recordingStartRef.current = Date.now();
+      setRecordingSeconds(0);
+      setIsRecording(true);
+
+      recorder.ondataavailable = (event: BlobEvent) => {
+        if (event.data && event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onerror = () => {
+        if (recordingIntervalRef.current !== null) {
+          window.clearInterval(recordingIntervalRef.current);
+          recordingIntervalRef.current = null;
+        }
+        stream.getTracks().forEach((track) => track.stop());
+        audioStreamRef.current = null;
+        mediaRecorderRef.current = null;
+        audioChunksRef.current = [];
+        setIsRecording(false);
+        setRecordingSeconds(0);
+        showMediaNotice('Voice recording encountered an audio error.');
+      };
+
+      recorder.onstop = async () => {
+        if (recordingIntervalRef.current !== null) {
+          window.clearInterval(recordingIntervalRef.current);
+          recordingIntervalRef.current = null;
+        }
+        stream.getTracks().forEach((track) => track.stop());
+        audioStreamRef.current = null;
+        mediaRecorderRef.current = null;
+
+        const rawDurationSec = Math.max(0.5, (Date.now() - recordingStartRef.current) / 1000);
+        const elapsedSec = Math.max(1, Math.round(rawDurationSec));
+        const rawChunks = audioChunksRef.current;
+        audioChunksRef.current = [];
+
+        const finalMimeType = recorder.mimeType || chosenMimeType || 'audio/webm';
+        const audioBlob = new Blob(rawChunks, { type: finalMimeType });
+        if (audioBlob.size === 0) {
+          showMediaNotice('No audio was captured. Please try again.');
+          return;
+        }
+
+        const playableUrl = await blobToPlayableAudioUrl(audioBlob);
+        const currentMode = readStoredMode();
+        setSendMode(currentMode);
+
+        const nowMs = Date.now();
+        const voiceMessage: ChatMessage = {
+          id: `msg-${nowMs}`,
           sender: 'me',
-          text: 'Voice message (0:04)',
+          text: '',
           mode: currentMode,
           timestamp: formatCurrentTime(),
+          sentAtMs: nowMs,
+          delivered: true,
+          deliveredAtMs: nowMs + 700,
           read: false,
-        },
-      ]);
+          audioUrl: playableUrl,
+          audioDuration: formatVideoDuration(elapsedSec),
+          audioDurationSec: rawDurationSec,
+        };
+
+        setMessages((prev) => [...prev, voiceMessage]);
+      };
+
+      recorder.start(250);
+      recordingIntervalRef.current = window.setInterval(() => {
+        setRecordingSeconds(Math.max(0, Math.floor((Date.now() - recordingStartRef.current) / 1000)));
+      }, 250);
+    } catch {
+      if (recordingIntervalRef.current !== null) {
+        window.clearInterval(recordingIntervalRef.current);
+        recordingIntervalRef.current = null;
+      }
+      audioStreamRef.current?.getTracks().forEach((track) => track.stop());
+      audioStreamRef.current = null;
+      mediaRecorderRef.current = null;
       setIsRecording(false);
-    } else {
-      setIsRecording(true);
+      setRecordingSeconds(0);
+      showMediaNotice('Microphone access is required to record voice notes.');
     }
+  };
+
+  const stopPlaybackProgressLoop = () => {
+    if (playbackRafRef.current !== null) {
+      window.cancelAnimationFrame(playbackRafRef.current);
+      playbackRafRef.current = null;
+    }
+  };
+
+  const syncPlaybackProgress = (msgId: string, audio: HTMLAudioElement, fallbackDurationSec: number) => {
+    const duration =
+      Number.isFinite(audio.duration) && audio.duration > 0
+        ? audio.duration
+        : Math.max(fallbackDurationSec || 1, audio.currentTime || 1);
+    const pct = Math.min(100, Math.max(0, (audio.currentTime / duration) * 100));
+    setAudioProgressMap((prev) => {
+      const prevPct = prev[msgId] ?? 0;
+      if (Math.abs(prevPct - pct) < 0.25) return prev;
+      return { ...prev, [msgId]: pct };
+    });
+  };
+
+  const startPlaybackProgressLoop = (
+    msgId: string,
+    audio: HTMLAudioElement,
+    fallbackDurationSec: number
+  ) => {
+    stopPlaybackProgressLoop();
+    const tick = () => {
+      if (!voiceAudioPlayerRef.current || voiceAudioPlayerRef.current.msgId !== msgId) {
+        playbackRafRef.current = null;
+        return;
+      }
+      if (audio.paused || audio.ended) {
+        playbackRafRef.current = null;
+        return;
+      }
+      syncPlaybackProgress(msgId, audio, fallbackDurationSec);
+      playbackRafRef.current = window.requestAnimationFrame(tick);
+    };
+    playbackRafRef.current = window.requestAnimationFrame(tick);
+  };
+
+  const toggleVoicePlayback = (msg: ChatMessage) => {
+    if (!msg.audioUrl) return;
+    const current = voiceAudioPlayerRef.current;
+
+    if (current && current.msgId === msg.id) {
+      if (!current.audio.paused) {
+        current.audio.pause();
+        stopPlaybackProgressLoop();
+        setPlayingAudioMsgId(null);
+      } else {
+        current.audio
+          .play()
+          .then(() => {
+            setPlayingAudioMsgId(msg.id);
+            startPlaybackProgressLoop(msg.id, current.audio, msg.audioDurationSec || 1);
+          })
+          .catch(() => {
+            stopPlaybackProgressLoop();
+            setPlayingAudioMsgId(null);
+          });
+      }
+      return;
+    }
+
+    if (current) {
+      stopPlaybackProgressLoop();
+      current.audio.pause();
+      current.audio.currentTime = 0;
+      setAudioProgressMap((prev) => ({ ...prev, [current.msgId]: 0 }));
+      voiceAudioPlayerRef.current = null;
+    }
+
+    const audio = new Audio(msg.audioUrl);
+    voiceAudioPlayerRef.current = { msgId: msg.id, audio };
+
+    audio.ontimeupdate = () => {
+      syncPlaybackProgress(msg.id, audio, msg.audioDurationSec || 1);
+    };
+
+    audio.onended = () => {
+      stopPlaybackProgressLoop();
+      setPlayingAudioMsgId((prev) => (prev === msg.id ? null : prev));
+      setAudioProgressMap((prev) => ({ ...prev, [msg.id]: 0 }));
+      if (voiceAudioPlayerRef.current?.msgId === msg.id) {
+        voiceAudioPlayerRef.current = null;
+      }
+    };
+
+    audio.onerror = () => {
+      stopPlaybackProgressLoop();
+      setPlayingAudioMsgId((prev) => (prev === msg.id ? null : prev));
+      if (voiceAudioPlayerRef.current?.msgId === msg.id) {
+        voiceAudioPlayerRef.current = null;
+      }
+      showMediaNotice('Unable to play this voice note.');
+    };
+
+    setPlayingAudioMsgId(msg.id);
+    audio
+      .play()
+      .then(() => {
+        startPlaybackProgressLoop(msg.id, audio, msg.audioDurationSec || 1);
+      })
+      .catch(() => {
+        stopPlaybackProgressLoop();
+        setPlayingAudioMsgId(null);
+        showMediaNotice('Unable to play this voice note.');
+      });
   };
 
   const openPastedImagePreview = (file: File) => {
@@ -1089,6 +1574,7 @@ export default function App() {
 
   const handleSendPendingImage = async () => {
     if (!pendingPasteMedia || pendingPasteMedia.items.length === 0) return;
+    getReactAudioContext();
     const currentMode = readStoredMode();
     setSendMode(currentMode);
 
@@ -1684,7 +2170,7 @@ export default function App() {
             const isOpenedViewOnce = Boolean(msg.viewOnce && msg.viewOnceOpened);
             const hasMediaGrid = Boolean(msg.mediaItems && msg.mediaItems.length > 0);
             const hasMediaAttachment = Boolean(
-              msg.imageUrl || msg.videoUrl || hasMediaGrid || msg.fileName || msg.viewOnce
+              msg.imageUrl || msg.videoUrl || msg.audioUrl || hasMediaGrid || msg.fileName || msg.viewOnce
             );
 
             return (
@@ -1981,6 +2467,57 @@ export default function App() {
                         </button>
                       ) : null}
 
+                      {msg.audioUrl && (
+                        <div className="flex items-center gap-2.5 min-w-[210px] sm:min-w-[238px] py-1 pr-1">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleVoicePlayback(msg);
+                            }}
+                            aria-label={playingAudioMsgId === msg.id ? 'Pause voice note' : 'Play voice note'}
+                            className="w-9 h-9 rounded-full bg-white/20 hover:bg-white/30 active:scale-95 text-white flex items-center justify-center shrink-0 cursor-pointer transition"
+                          >
+                            {playingAudioMsgId === msg.id ? (
+                              <Pause className="w-4 h-4 fill-current" />
+                            ) : (
+                              <Play className="w-4 h-4 fill-current ml-0.5" />
+                            )}
+                          </button>
+                          <div className="flex-1 min-w-0 flex items-center gap-[3px] h-7">
+                            {VOICE_WAVEFORM_HEIGHTS.map((heightPx, barIdx) => {
+                              const progressPct = audioProgressMap[msg.id] ?? 0;
+                              const isPlayingThis = playingAudioMsgId === msg.id;
+                              const barStart = (barIdx / VOICE_WAVEFORM_HEIGHTS.length) * 100;
+                              const barEnd = ((barIdx + 1) / VOICE_WAVEFORM_HEIGHTS.length) * 100;
+                              const isPlayed = progressPct >= barEnd;
+                              const isActiveBar =
+                                isPlayingThis && progressPct >= barStart && progressPct < barEnd;
+                              const activeColorClass =
+                                isMe && msg.mode === 'text'
+                                  ? 'bg-[#6EE7B7] shadow-[0_0_8px_rgba(110,231,183,0.65)] scale-y-115'
+                                  : 'bg-[#7DD3FC] shadow-[0_0_8px_rgba(125,211,252,0.65)] scale-y-115';
+                              return (
+                                <span
+                                  key={`${msg.id}-wave-${barIdx}`}
+                                  className={`flex-1 rounded-full origin-center transition-all duration-150 ${
+                                    isActiveBar
+                                      ? activeColorClass
+                                      : isPlayed
+                                      ? 'bg-white shadow-[0_0_4px_rgba(255,255,255,0.45)]'
+                                      : 'bg-white/30'
+                                  }`}
+                                  style={{ height: `${heightPx}px` }}
+                                />
+                              );
+                            })}
+                          </div>
+                          <span className="text-[11px] font-medium text-white/85 tabular-nums shrink-0">
+                            {msg.audioDuration || '0:00'}
+                          </span>
+                        </div>
+                      )}
+
                       {msg.fileName && (
                         <div className="flex items-center gap-2 py-0.5">
                           <FileText className="w-4 h-4 shrink-0 text-white" />
@@ -2098,6 +2635,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={async () => {
+                        getReactAudioContext();
                         const snapshot = pausedBatch;
                         if (!snapshot) return;
                         setPausedBatch(null);
@@ -2204,7 +2742,13 @@ export default function App() {
                 Replying to {replyingTo.sender === 'me' ? 'You' : 'Yaw'}
               </span>
               <span className="text-[12px] text-[#8E9BA3] truncate">
-                {replyingTo.text || replyingTo.fileName}
+                {replyingTo.text ||
+                  replyingTo.fileName ||
+                  (replyingTo.audioUrl
+                    ? `Voice message (${replyingTo.audioDuration || '0:00'})`
+                    : replyingTo.videoUrl
+                    ? '🎥 Video'
+                    : '🖼️ Media')}
               </span>
             </div>
             <button
@@ -2301,7 +2845,11 @@ export default function App() {
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={handleComposerKeyDown}
             onPaste={handleComposerPaste}
-            placeholder={isRecording ? 'Recording voice note...' : 'Message...'}
+            placeholder={
+              isRecording
+                ? `Recording voice note... ${formatVideoDuration(recordingSeconds)}`
+                : 'Message...'
+            }
             rows={1}
             aria-label="Message input"
             className="flex-1 min-w-0 min-h-[42px] max-h-[160px] px-3.5 py-2.5 rounded-[22px] bg-[#11191E] border border-white/[0.09] text-white text-[15px] leading-[1.4] placeholder:text-[#8E9BA3] resize-none overflow-y-auto no-scrollbar outline-none focus:border-[#2A7FFF]"
@@ -2543,11 +3091,17 @@ export default function App() {
               )}
               {viewerState.items[viewerState.index].kind === 'video' ? (
                 <video
+                  key={viewerState.items[viewerState.index].url}
                   src={viewerState.items[viewerState.index].url}
                   poster={viewerState.items[viewerState.index].thumbUrl}
                   controls
                   autoPlay
                   playsInline
+                  muted={false}
+                  onLoadedMetadata={(e) => {
+                    e.currentTarget.muted = false;
+                    e.currentTarget.volume = 1;
+                  }}
                   onClick={(e) => e.stopPropagation()}
                   className="max-w-full max-h-[80vh] rounded-2xl shadow-2xl"
                 />
@@ -2882,7 +3436,15 @@ export default function App() {
                     infoMsg.mode === 'text' ? 'bg-[#005C4B]' : 'bg-[#134E9E]'
                   }`}
                 >
-                  <span>{infoMsg.text || infoMsg.fileName || (infoMsg.videoUrl ? '🎥 Video' : '🖼️ Media')}</span>
+                  <span>
+                    {infoMsg.text ||
+                      infoMsg.fileName ||
+                      (infoMsg.audioUrl
+                        ? `🎤 Voice message (${infoMsg.audioDuration || '0:00'})`
+                        : infoMsg.videoUrl
+                        ? '🎥 Video'
+                        : '🖼️ Media')}
+                  </span>
                   <span className="self-end text-[10.5px] text-white/70 tabular-nums">
                     {infoMsg.timestamp}
                   </span>
