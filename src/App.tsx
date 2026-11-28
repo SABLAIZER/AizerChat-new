@@ -280,17 +280,25 @@ function extractReactVideoMeta(file: File): Promise<ReactVideoMeta> {
 async function compressReactVideoFile(
   file: File,
   meta: ReactVideoMeta,
-  onProgress?: (pct: number) => void
+  onProgress?: (pct: number) => void,
+  options?: { maxDim?: number; maxMinDim?: number; fps?: number; bitrateFactor?: number; throwOnStall?: boolean }
 ): Promise<Blob> {
-  const durationSec = Math.max(1, meta.durationSec || 0);
+  const maxDim = options?.maxDim ?? 1280;
+  const maxMinDim = options?.maxMinDim ?? 720;
+  const fps = options?.fps ?? 30;
+  const bitrateFactor = options?.bitrateFactor ?? 1;
+  const throwOnStall = Boolean(options?.throwOnStall);
+
+  let effectiveDurationSec = Math.max(1, meta.durationSec || 0);
   const maxByMin = Math.min(
     TARGET_COMPRESSED_VIDEO_BYTES,
-    Math.max(4 * 1024 * 1024, (durationSec / 60) * MAX_VIDEO_BYTES_PER_MINUTE)
+    Math.max(4 * 1024 * 1024, (effectiveDurationSec / 60) * MAX_VIDEO_BYTES_PER_MINUTE)
   );
-  const needsResize = Math.max(meta.width, meta.height) > 1280 || Math.min(meta.width, meta.height) > 720;
+  const hasKnownMeta = meta.durationSec > 0 && meta.width > 0 && meta.height > 0;
+  const needsResize = meta.width > 0 && meta.height > 0 && (Math.max(meta.width, meta.height) > maxDim || Math.min(meta.width, meta.height) > maxMinDim);
   const needsShrink = file.size > maxByMin || file.size > TARGET_COMPRESSED_VIDEO_BYTES;
 
-  if (!needsResize && !needsShrink) {
+  if (hasKnownMeta && !needsResize && !needsShrink) {
     if (file.size > MAX_SINGLE_VIDEO_BYTES) throw new Error('VIDEO_TOO_LONG_TRIM');
     return file;
   }
@@ -300,15 +308,14 @@ async function compressReactVideoFile(
   }
 
   const mimeCandidates = [
-    'video/webm;codecs=vp9,opus',
-    'video/webm;codecs=vp8,opus',
+    'video/webm;codecs=vp8',
     'video/webm',
     'video/mp4',
   ];
   const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
   const objectUrl = URL.createObjectURL(file);
 
-  const out = await new Promise<Blob>((resolve) => {
+  const out = await new Promise<Blob>((resolve, reject) => {
     const video = document.createElement('video');
     video.muted = true;
     video.playsInline = true;
@@ -316,29 +323,89 @@ async function compressReactVideoFile(
     video.src = objectUrl;
 
     let raf = 0;
+    let safetyTimer = 0;
+    let watchdogTimer = 0;
+    let stopFallbackTimer = 0;
+    let recorderStopping = false;
     let settled = false;
+    let activeStream: MediaStream | null = null;
+
     const cleanup = () => {
+      window.clearTimeout(safetyTimer);
+      window.clearInterval(watchdogTimer);
+      window.clearTimeout(stopFallbackTimer);
       cancelAnimationFrame(raf);
+      if (activeStream) {
+        activeStream.getTracks().forEach((t) => {
+          try {
+            t.stop();
+          } catch {
+            // Ignore
+          }
+        });
+      }
       try {
         video.pause();
+        video.removeAttribute('src');
+        video.load();
       } catch {
         // Ignore
       }
       URL.revokeObjectURL(objectUrl);
     };
 
+    const failOrFallback = (code: string) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (throwOnStall) {
+        reject(new Error(code));
+      } else {
+        resolve(file);
+      }
+    };
+
+    const resetSafetyTimer = (durSec: number) => {
+      window.clearTimeout(safetyTimer);
+      safetyTimer = window.setTimeout(() => {
+        failOrFallback('VIDEO_COMPRESSION_STALLED');
+      }, Math.max(15000, durSec * 1500 + 8000));
+    };
+
+    resetSafetyTimer(effectiveDurationSec);
+
     video.onerror = () => {
       if (settled) return;
       settled = true;
       cleanup();
-      resolve(file);
+      if (throwOnStall) {
+        reject(new Error('VIDEO_COMPRESSION_FAILED'));
+      } else {
+        resolve(file);
+      }
     };
 
     video.onloadedmetadata = async () => {
       try {
         const w0 = video.videoWidth || 1280;
         const h0 = video.videoHeight || 720;
-        const scale = Math.min(1, 1280 / Math.max(w0, h0), 720 / Math.min(w0, h0));
+        if (Number.isFinite(video.duration) && video.duration > 0) {
+          effectiveDurationSec = Math.max(0.5, video.duration);
+          resetSafetyTimer(effectiveDurationSec);
+        }
+        const realNeedsResize = Math.max(w0, h0) > maxDim || Math.min(w0, h0) > maxMinDim;
+        const realMaxByMin = Math.min(
+          TARGET_COMPRESSED_VIDEO_BYTES,
+          Math.max(4 * 1024 * 1024, (effectiveDurationSec / 60) * MAX_VIDEO_BYTES_PER_MINUTE)
+        );
+        if (!realNeedsResize && file.size <= realMaxByMin && file.size <= TARGET_COMPRESSED_VIDEO_BYTES) {
+          settled = true;
+          cleanup();
+          resolve(file);
+          return;
+        }
+
+        const scale = Math.min(1, maxDim / Math.max(w0, h0), maxMinDim / Math.min(w0, h0));
         const outW = Math.max(2, Math.floor((w0 * scale) / 2) * 2);
         const outH = Math.max(2, Math.floor((h0 * scale) / 2) * 2);
 
@@ -347,65 +414,116 @@ async function compressReactVideoFile(
         canvas.height = outH;
         const ctx = canvas.getContext('2d');
         if (!ctx || typeof canvas.captureStream !== 'function') {
+          settled = true;
           cleanup();
           resolve(file);
           return;
         }
 
-        const streamTracks = [...canvas.captureStream(30).getVideoTracks()];
-        const stream = new MediaStream(streamTracks);
+        const streamTracks = [...canvas.captureStream(fps).getVideoTracks()];
+        activeStream = new MediaStream(streamTracks);
         const maxBpsMin = Math.floor((MAX_VIDEO_BYTES_PER_MINUTE * 8) / 60);
-        const maxBps50 = Math.floor((TARGET_COMPRESSED_VIDEO_BYTES * 0.94 * 8) / durationSec);
-        const videoBitsPerSecond = Math.max(320_000, Math.min(maxBpsMin, maxBps50) - 96_000);
+        const maxBps50 = Math.floor((TARGET_COMPRESSED_VIDEO_BYTES * 0.94 * 8) / Math.max(1, effectiveDurationSec));
+        const videoBitsPerSecond = Math.max(280_000, Math.round(Math.min(maxBpsMin, maxBps50) * bitrateFactor - 96_000));
 
         const recorder = mimeType
-          ? new MediaRecorder(stream, { mimeType, videoBitsPerSecond })
-          : new MediaRecorder(stream, { videoBitsPerSecond });
+          ? new MediaRecorder(activeStream, { mimeType, videoBitsPerSecond })
+          : new MediaRecorder(activeStream, { videoBitsPerSecond });
         const chunks: BlobPart[] = [];
         recorder.ondataavailable = (ev) => {
           if (ev.data && ev.data.size > 0) chunks.push(ev.data);
         };
-        recorder.onstop = () => {
+        const finalize = () => {
           if (settled) return;
           settled = true;
           cleanup();
           const blob = new Blob(chunks, { type: recorder.mimeType || 'video/webm' });
-          if (blob.size === 0 || (blob.size > file.size && file.size <= TARGET_COMPRESSED_VIDEO_BYTES)) {
+          if (blob.size === 0) {
+            if (throwOnStall) {
+              reject(new Error('VIDEO_COMPRESSION_FAILED'));
+            } else {
+              resolve(file);
+            }
+          } else if (blob.size > file.size && file.size <= TARGET_COMPRESSED_VIDEO_BYTES) {
             resolve(file);
           } else {
             resolve(blob);
           }
         };
+        recorder.onstop = finalize;
         recorder.onerror = () => {
-          if (settled) return;
-          settled = true;
-          cleanup();
-          resolve(file);
+          failOrFallback('VIDEO_COMPRESSION_STALLED');
+        };
+
+        const triggerStop = () => {
+          if (settled || recorderStopping) return;
+          recorderStopping = true;
+          cancelAnimationFrame(raf);
+          try {
+            ctx.drawImage(video, 0, 0, outW, outH);
+          } catch {
+            // Ignore
+          }
+          if (recorder.state !== 'inactive') {
+            try {
+              recorder.stop();
+            } catch {
+              finalize();
+              return;
+            }
+            stopFallbackTimer = window.setTimeout(finalize, 2000);
+          } else {
+            finalize();
+          }
         };
 
         const tick = () => {
-          if (settled) return;
-          if (!video.paused && !video.ended) {
+          if (settled || recorderStopping) return;
+          if (video.ended) {
+            triggerStop();
+            return;
+          }
+          if (!video.paused) {
             ctx.drawImage(video, 0, 0, outW, outH);
-            if (onProgress && durationSec > 0) {
-              onProgress(Math.min(99, Math.round((video.currentTime / durationSec) * 100)));
+            if (onProgress && effectiveDurationSec > 0) {
+              onProgress(Math.min(99, Math.round((video.currentTime / effectiveDurationSec) * 100)));
             }
             raf = requestAnimationFrame(tick);
           }
         };
-        video.onended = () => {
-          cancelAnimationFrame(raf);
-          ctx.drawImage(video, 0, 0, outW, outH);
-          if (recorder.state !== 'inactive') recorder.stop();
-        };
+        video.onended = triggerStop;
+
+        let lastTime = -1;
+        let stallSeconds = 0;
+        watchdogTimer = window.setInterval(() => {
+          if (settled || recorderStopping) return;
+          if (video.ended || (effectiveDurationSec > 0 && video.currentTime >= effectiveDurationSec - 0.05 && stallSeconds >= 1)) {
+            triggerStop();
+            return;
+          }
+          if (video.paused && !video.ended) {
+            video.play().then(tick).catch(() => {});
+          }
+          if (Math.abs(video.currentTime - lastTime) < 0.01) {
+            stallSeconds += 1;
+            if (stallSeconds >= 5) {
+              if (chunks.length > 0 && video.currentTime >= effectiveDurationSec * 0.85) {
+                triggerStop();
+              } else {
+                failOrFallback('VIDEO_COMPRESSION_STALLED');
+              }
+            }
+          } else {
+            lastTime = video.currentTime;
+            stallSeconds = 0;
+          }
+        }, 1000);
+
         recorder.start(1000);
         await video.play();
         tick();
       } catch {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        resolve(file);
+        failOrFallback('VIDEO_COMPRESSION_FAILED');
       }
     };
   });
@@ -414,6 +532,36 @@ async function compressReactVideoFile(
     throw new Error('VIDEO_TOO_LONG_TRIM');
   }
   return out;
+}
+
+async function compressReactVideoWithRetry(
+  file: File,
+  meta: ReactVideoMeta,
+  onProgress?: (pct: number) => void,
+  onAttemptChange?: (attempt: number) => void
+): Promise<Blob> {
+  const presets = [
+    { maxDim: 1280, maxMinDim: 720, fps: 30, bitrateFactor: 1.0, throwOnStall: true },
+    { maxDim: 854, maxMinDim: 480, fps: 24, bitrateFactor: 0.72, throwOnStall: true },
+    { maxDim: 854, maxMinDim: 480, fps: 24, bitrateFactor: 0.6, throwOnStall: true },
+  ];
+  let lastErr: unknown = null;
+  for (let i = 0; i < presets.length; i += 1) {
+    if (i > 0) {
+      onAttemptChange?.(i + 1);
+      await new Promise((r) => window.setTimeout(r, i === 1 ? 600 : 1400));
+    }
+    try {
+      return await compressReactVideoFile(file, meta, onProgress, presets[i]);
+    } catch (err) {
+      lastErr = err;
+      if (err instanceof Error && err.message === 'VIDEO_TOO_LONG_TRIM') throw err;
+    }
+  }
+  if (file.size <= TARGET_COMPRESSED_VIDEO_BYTES) {
+    return file;
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('VIDEO_COMPRESSION_FAILED');
 }
 
 function formatExactDateTime(ms?: number): string {
@@ -614,7 +762,14 @@ export default function App() {
     caption: string;
     viewOnce: boolean;
   } | null>(null);
-  const [uploadStatus, setUploadStatus] = useState<{ label: string; pct: number } | null>(null);
+  const [uploadStatus, setUploadStatus] = useState<{ label: string; pct: number; isError?: boolean } | null>(null);
+  const [pausedBatch, setPausedBatch] = useState<{
+    items: (MediaItem & { rawFile?: File; meta?: ReactVideoMeta })[];
+    startIndex: number;
+    caption: string;
+    mode: 'text' | 'data';
+    cumulativeVideoBytes: number;
+  } | null>(null);
   const [mediaNotice, setMediaNotice] = useState<string | null>(null);
   const [messageInfoMsgId, setMessageInfoMsgId] = useState<string | null>(null);
 
@@ -942,18 +1097,25 @@ export default function App() {
 
     const hasVideos = pendingSnapshot.items.some((item) => item.kind === 'video');
 
-    if (hasVideos) {
-      let cumulativeVideoBytes = 0;
-      const total = pendingSnapshot.items.length;
+    const runVideoBatch = async (
+      items: (MediaItem & { rawFile?: File; meta?: ReactVideoMeta })[],
+      startIndex: number,
+      batchCaption: string,
+      batchMode: 'text' | 'data',
+      initialCumulativeBytes: number
+    ) => {
+      setPausedBatch(null);
+      let cumulativeVideoBytes = initialCumulativeBytes;
+      const total = items.length;
       const compressionJobs = new Map<number, Promise<Blob>>();
       const getCompressionJob = (idx: number, reportProgress: boolean): Promise<Blob> | null => {
-        if (idx < 0 || idx >= total) return null;
+        if (idx < startIndex || idx >= total) return null;
         const existing = compressionJobs.get(idx);
         if (existing) return existing;
-        const entry = pendingSnapshot.items[idx];
+        const entry = items[idx];
         if (entry.kind !== 'video' || !entry.rawFile || !entry.meta) return null;
         const label = `Sending ${idx + 1}/${total}...`;
-        const job = compressReactVideoFile(
+        const job = compressReactVideoWithRetry(
           entry.rawFile,
           entry.meta,
           reportProgress
@@ -963,14 +1125,22 @@ export default function App() {
                   pct: Math.round(pct * 0.7),
                 });
               }
+            : undefined,
+          reportProgress
+            ? (attempt) => {
+                setUploadStatus({
+                  label: `${label} Retrying compression (${attempt}/3)...`,
+                  pct: 12,
+                });
+              }
             : undefined
         );
         compressionJobs.set(idx, job);
         return job;
       };
 
-      for (let i = 0; i < total; i += 1) {
-        const item = pendingSnapshot.items[i];
+      for (let i = startIndex; i < total; i += 1) {
+        const item = items[i];
         const stepLabel = `Sending ${i + 1}/${total}...`;
 
         if (item.kind === 'video' && item.rawFile && item.meta) {
@@ -980,12 +1150,24 @@ export default function App() {
             const job = getCompressionJob(i, true);
             compressedBlob = job ? await job : item.rawFile;
           } catch (err) {
-            setUploadStatus(null);
             if (err instanceof Error && err.message === 'VIDEO_TOO_LONG_TRIM') {
+              setUploadStatus(null);
               showMediaNotice('Video too long, trim?');
               return;
             }
-            showMediaNotice('Could not compress video.');
+            setPausedBatch({
+              items,
+              startIndex: i,
+              caption: batchCaption,
+              mode: batchMode,
+              cumulativeVideoBytes,
+            });
+            setUploadStatus({
+              label: `Stopped on ${i + 1}/${total} — Tap Resume`,
+              pct: 45,
+              isError: true,
+            });
+            showMediaNotice('Upload paused. Tap Resume to retry remaining segments.');
             return;
           }
 
@@ -1000,7 +1182,7 @@ export default function App() {
           cumulativeVideoBytes += compressedBlob.size;
 
           for (let nextIdx = i + 1; nextIdx < total; nextIdx += 1) {
-            if (pendingSnapshot.items[nextIdx].kind === 'video') {
+            if (items[nextIdx].kind === 'video') {
               getCompressionJob(nextIdx, false)?.catch(() => {});
               break;
             }
@@ -1016,11 +1198,11 @@ export default function App() {
             {
               id: `msg-${nowMs}-${i}`,
               sender: 'me',
-              text: i === 0 ? pendingSnapshot.caption.trim() : '',
+              text: i === 0 ? batchCaption : '',
               videoUrl: finalUrl,
               videoThumbUrl: item.thumbUrl,
               videoDuration: item.duration,
-              mode: currentMode,
+              mode: batchMode,
               timestamp: formatCurrentTime(),
               sentAtMs: nowMs,
               delivered: true,
@@ -1036,9 +1218,9 @@ export default function App() {
             {
               id: `msg-${nowMs}-${i}`,
               sender: 'me',
-              text: i === 0 ? pendingSnapshot.caption.trim() : '',
+              text: i === 0 ? batchCaption : '',
               imageUrl: item.url,
-              mode: currentMode,
+              mode: batchMode,
               timestamp: formatCurrentTime(),
               sentAtMs: nowMs,
               delivered: true,
@@ -1049,6 +1231,10 @@ export default function App() {
         }
       }
       setUploadStatus(null);
+    };
+
+    if (hasVideos) {
+      await runVideoBatch(pendingSnapshot.items, 0, pendingSnapshot.caption.trim(), currentMode, 0);
       return;
     }
 
@@ -1902,15 +2088,107 @@ export default function App() {
         )}
 
         {uploadStatus && (
-          <div className="shrink-0 px-3.5 py-2 bg-[#11191E] border-t border-white/[0.09] flex flex-col gap-1.5">
-            <div className="flex items-center justify-between text-xs font-semibold text-white">
+          <div className={`shrink-0 px-3.5 py-2 bg-[#11191E] border-t flex flex-col gap-1.5 ${uploadStatus.isError ? 'border-amber-500/40' : 'border-white/[0.09]'}`}>
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-white">
               <span className="truncate">{uploadStatus.label}</span>
-              <span className="tabular-nums text-[#58A6FF]">{uploadStatus.pct}%</span>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className={`tabular-nums ${uploadStatus.isError ? 'text-amber-400' : 'text-[#58A6FF]'}`}>{uploadStatus.pct}%</span>
+                {pausedBatch && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const snapshot = pausedBatch;
+                        if (!snapshot) return;
+                        setPausedBatch(null);
+                        let cumBytes = snapshot.cumulativeVideoBytes;
+                        const total = snapshot.items.length;
+                        for (let i = snapshot.startIndex; i < total; i += 1) {
+                          const item = snapshot.items[i];
+                          const stepLabel = `Sending ${i + 1}/${total}...`;
+                          if (item.kind === 'video' && item.rawFile && item.meta) {
+                            setUploadStatus({ label: `${stepLabel} Resuming...`, pct: 15 });
+                            try {
+                              const blob = await compressReactVideoWithRetry(
+                                item.rawFile,
+                                item.meta,
+                                (pct) => setUploadStatus({ label: `${stepLabel} Compressing (720p)`, pct: Math.round(pct * 0.7) }),
+                                (attempt) => setUploadStatus({ label: `${stepLabel} Retrying compression (${attempt}/3)...`, pct: 12 })
+                              );
+                              if (blob.size > MAX_SINGLE_VIDEO_BYTES || cumBytes + blob.size > MAX_VIDEO_BATCH_TOTAL_BYTES) {
+                                setUploadStatus(null);
+                                showMediaNotice('Video too long, trim?');
+                                return;
+                              }
+                              cumBytes += blob.size;
+                              const finalUrl = blob !== item.rawFile ? URL.createObjectURL(blob) : item.url;
+                              const nowMs = Date.now();
+                              setMessages((prev) => [
+                                ...prev,
+                                {
+                                  id: `msg-${nowMs}-${i}`,
+                                  sender: 'me',
+                                  text: i === 0 ? snapshot.caption : '',
+                                  videoUrl: finalUrl,
+                                  videoThumbUrl: item.thumbUrl,
+                                  videoDuration: item.duration,
+                                  mode: snapshot.mode,
+                                  timestamp: formatCurrentTime(),
+                                  sentAtMs: nowMs,
+                                  delivered: true,
+                                  deliveredAtMs: nowMs + 700,
+                                  read: false,
+                                },
+                              ]);
+                            } catch {
+                              setPausedBatch({ ...snapshot, startIndex: i, cumulativeVideoBytes: cumBytes });
+                              setUploadStatus({ label: `Stopped on ${i + 1}/${total} — Tap Resume`, pct: 45, isError: true });
+                              return;
+                            }
+                          } else {
+                            const nowMs = Date.now();
+                            setMessages((prev) => [
+                              ...prev,
+                              {
+                                id: `msg-${nowMs}-${i}`,
+                                sender: 'me',
+                                text: i === 0 ? snapshot.caption : '',
+                                imageUrl: item.url,
+                                mode: snapshot.mode,
+                                timestamp: formatCurrentTime(),
+                                sentAtMs: nowMs,
+                                delivered: true,
+                                deliveredAtMs: nowMs + 700,
+                                read: false,
+                              },
+                            ]);
+                          }
+                        }
+                        setUploadStatus(null);
+                      }}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold text-white ${sendMode === 'text' ? 'bg-[#25D366]' : 'bg-[#2A7FFF]'}`}
+                    >
+                      Resume
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Dismiss failed upload"
+                      onClick={() => {
+                        setPausedBatch(null);
+                        setUploadStatus(null);
+                      }}
+                      className="w-5 h-5 rounded-full bg-white/15 text-white/80 text-[10px] flex items-center justify-center"
+                    >
+                      ✕
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
             <div className="w-full h-1 rounded-full bg-white/10 overflow-hidden">
               <div
                 className={`h-full rounded-full transition-all duration-150 ${
-                  sendMode === 'text' ? 'bg-[#25D366]' : 'bg-[#2A7FFF]'
+                  uploadStatus.isError ? 'bg-amber-500' : sendMode === 'text' ? 'bg-[#25D366]' : 'bg-[#2A7FFF]'
                 }`}
                 style={{ width: `${uploadStatus.pct}%` }}
               />

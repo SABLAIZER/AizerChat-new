@@ -49,6 +49,8 @@ const db = firebaseConfig.firestoreDatabaseId
     : initializeFirestore(app, firestoreSettings);
 
 const storage = getStorage(app);
+storage.maxUploadRetryTime = 8000;
+storage.maxOperationRetryTime = 8000;
 
 const activeUnsubs = new Set();
 
@@ -112,6 +114,53 @@ async function testConnection() {
 }
 testConnection();
 
+const STORAGE_PROBE_CACHE_KEY = "aizer_storage_bucket_probe_v1";
+const STORAGE_PROBE_TTL_MS = 120000;
+let bucketProbePromise = null;
+
+export async function isStorageBucketReady() {
+    if (!firebaseConfig?.storageBucket) return false;
+    try {
+        const raw = sessionStorage.getItem(STORAGE_PROBE_CACHE_KEY);
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed.ok === "boolean" && Date.now() - Number(parsed.ts || 0) < STORAGE_PROBE_TTL_MS) {
+                return parsed.ok;
+            }
+        }
+    } catch {
+        // Ignore sessionStorage read errors
+    }
+
+    if (!bucketProbePromise) {
+        bucketProbePromise = (async () => {
+            const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+            const timer = setTimeout(() => controller?.abort(), 2500);
+            try {
+                const probeUrl = `https://firebasestorage.googleapis.com/v0/b/${encodeURIComponent(firebaseConfig.storageBucket)}/o?maxResults=1`;
+                const res = await fetch(probeUrl, {
+                    method: "GET",
+                    ...(controller ? { signal: controller.signal } : {})
+                });
+                const ok = res.status !== 404;
+                try {
+                    sessionStorage.setItem(STORAGE_PROBE_CACHE_KEY, JSON.stringify({ ok, ts: Date.now() }));
+                } catch {
+                    // Ignore sessionStorage write errors
+                }
+                return ok;
+            } catch {
+                // Unknown network state: let uploadMediaBlobToStorage try with stall timeout
+                return true;
+            } finally {
+                clearTimeout(timer);
+                bucketProbePromise = null;
+            }
+        })();
+    }
+    return bucketProbePromise;
+}
+
 export function uploadMediaBlobToStorage(path, blob, onProgress) {
     return new Promise((resolve, reject) => {
         const fileRef = storageRef(storage, path);
@@ -120,19 +169,58 @@ export function uploadMediaBlobToStorage(path, blob, onProgress) {
             cacheControl: "public, max-age=31536000"
         };
         const task = uploadBytesResumable(fileRef, blob, metadata);
+        let settled = false;
+        let lastBytes = -1;
+        let stallTimer = 0;
+
+        const clearStallTimer = () => {
+            if (stallTimer) {
+                clearTimeout(stallTimer);
+                stallTimer = 0;
+            }
+        };
+
+        const armStallTimer = (ms) => {
+            clearStallTimer();
+            stallTimer = setTimeout(() => {
+                if (settled) return;
+                settled = true;
+                try {
+                    task.cancel();
+                } catch {
+                    // Ignore cancel error
+                }
+                const err = new Error("Storage upload stalled before transferring bytes");
+                err.code = "storage/retry-limit-exceeded";
+                reject(err);
+            }, ms);
+        };
+
+        armStallTimer(6000);
 
         task.on(
             "state_changed",
             (snapshot) => {
+                if (settled) return;
+                if (snapshot.bytesTransferred > lastBytes) {
+                    lastBytes = snapshot.bytesTransferred;
+                    armStallTimer(snapshot.bytesTransferred > 0 ? 18000 : 6000);
+                }
                 if (typeof onProgress === "function" && snapshot.totalBytes > 0) {
                     const pct = Math.min(100, Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100));
                     onProgress(pct, snapshot.bytesTransferred, snapshot.totalBytes);
                 }
             },
             (error) => {
+                if (settled) return;
+                settled = true;
+                clearStallTimer();
                 reject(error);
             },
             async () => {
+                if (settled) return;
+                settled = true;
+                clearStallTimer();
                 try {
                     const url = await getDownloadURL(task.snapshot.ref);
                     resolve({

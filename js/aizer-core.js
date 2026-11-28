@@ -12,6 +12,7 @@ import {
     uploadBytesResumable,
     getDownloadURL,
     uploadMediaBlobToStorage,
+    isStorageBucketReady,
     registerSnapshotCleanup
 } from "./firebase.js";
 import {
@@ -56,6 +57,7 @@ export {
     uploadBytesResumable,
     getDownloadURL,
     uploadMediaBlobToStorage,
+    isStorageBucketReady,
     registerSnapshotCleanup,
     GoogleAuthProvider,
     OAuthProvider,

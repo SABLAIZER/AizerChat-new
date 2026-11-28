@@ -108,7 +108,11 @@
         <div id="mediaUploadProgressBar" class="mediaUploadProgressBar" hidden>
             <div class="mediaUploadProgressRow">
                 <span id="mediaUploadProgressText" class="mediaUploadProgressText">Sending 1/1...</span>
-                <span id="mediaUploadProgressPct" class="mediaUploadProgressPct">0%</span>
+                <div class="mediaUploadProgressActions">
+                    <span id="mediaUploadProgressPct" class="mediaUploadProgressPct">0%</span>
+                    <button id="mediaUploadResumeBtn" class="mediaUploadResumeBtn" type="button" hidden>Resume</button>
+                    <button id="mediaUploadDismissBtn" class="mediaUploadDismissBtn" type="button" aria-label="Dismiss failed upload" hidden>✕</button>
+                </div>
             </div>
             <div class="mediaUploadProgressTrack">
                 <div id="mediaUploadProgressFill" class="mediaUploadProgressFill"></div>

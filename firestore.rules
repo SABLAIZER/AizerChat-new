@@ -155,6 +155,16 @@ service cloud.firestore {
         && data.createdAtMs is number;
     }
 
+    function isValidMediaChunk(data) {
+      return data.keys().hasAll(['senderId', 'index', 'data', 'createdAt', 'createdAtMs'])
+        && data.keys().hasOnly(['senderId', 'index', 'data', 'mimeType', 'createdAt', 'createdAtMs'])
+        && isValidId(data.senderId)
+        && data.index is number && data.index >= 0 && data.index <= 500
+        && data.data is string && data.data.size() >= 1 && data.data.size() <= 750000
+        && (!('mimeType' in data) || (data.mimeType is string && data.mimeType.size() <= 80))
+        && data.createdAtMs is number;
+    }
+
     function isValidStatus(data) {
       return data.keys().hasAll(['uid', 'createdAtMs', 'expiresAtMs'])
         && data.keys().hasOnly([
@@ -322,6 +332,33 @@ service cloud.firestore {
           && isSignedIn()
           && isChatParticipant(chatId)
           && (existing().senderId == request.auth.uid || isChatAdminThread(chatId));
+
+        match /chunks/{chunkId} {
+          allow get: if isValidId(chatId)
+            && isValidId(messageId)
+            && isValidId(chunkId)
+            && isSignedIn()
+            && isChatParticipant(chatId);
+          allow list: if isValidId(chatId)
+            && isValidId(messageId)
+            && isSignedIn()
+            && isChatParticipant(chatId);
+          allow create: if isValidId(chatId)
+            && isValidId(messageId)
+            && isValidId(chunkId)
+            && isSignedIn()
+            && isChatParticipant(chatId)
+            && isValidMediaChunk(incoming())
+            && incoming().senderId == request.auth.uid
+            && incoming().createdAt == request.time;
+          allow update: if false;
+          allow delete: if isValidId(chatId)
+            && isValidId(messageId)
+            && isValidId(chunkId)
+            && isSignedIn()
+            && isChatParticipant(chatId)
+            && existing().senderId == request.auth.uid;
+        }
       }
     }
 

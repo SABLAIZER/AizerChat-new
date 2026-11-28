@@ -155,6 +155,20 @@
         "createdAtMs": { "type": "number" }
       },
       "required": ["participants", "callerId", "receiverId", "callType", "createdAtMs"]
+    },
+    "MediaChunk": {
+      "title": "MediaChunk",
+      "description": "Chunked binary media part stored in Firestore when Cloud Storage is unavailable",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "maxLength": 128 },
+        "index": { "type": "number" },
+        "data": { "type": "string", "maxLength": 750000 },
+        "mimeType": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdAtMs": { "type": "number" }
+      },
+      "required": ["senderId", "index", "data", "createdAtMs"]
     }
   },
   "firestore": {
@@ -177,6 +191,10 @@
     "/chats/{chatId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/Message" },
       "description": "Messages belonging to a chat thread"
+    },
+    "/chats/{chatId}/messages/{messageId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/MediaChunk" },
+      "description": "Chunked media payloads for messages stored via Firestore fallback"
     },
     "/statuses/{statusId}": {
       "schema": { "$ref": "#/entities/Status" },

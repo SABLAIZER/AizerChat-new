@@ -26,6 +26,7 @@ import {
     handleFirestoreError,
     registerSnapshotCleanup,
     uploadMediaBlobToStorage,
+    isStorageBucketReady,
     getAdminChatId,
     formatTimeShort,
     getDateLabelFromMs,
@@ -119,6 +120,8 @@ const mediaUploadProgressBar = document.getElementById("mediaUploadProgressBar")
 const mediaUploadProgressText = document.getElementById("mediaUploadProgressText");
 const mediaUploadProgressPct = document.getElementById("mediaUploadProgressPct");
 const mediaUploadProgressFill = document.getElementById("mediaUploadProgressFill");
+const mediaUploadResumeBtn = document.getElementById("mediaUploadResumeBtn");
+const mediaUploadDismissBtn = document.getElementById("mediaUploadDismissBtn");
 
 const messageInfoModal = document.getElementById("messageInfoModal");
 const closeMessageInfoModal = document.getElementById("closeMessageInfoModal");
@@ -175,6 +178,10 @@ let pendingNewMessagesCount = 0;
 let hasInitialMessagesLoaded = false;
 let knownMessageIds = new Set();
 const pendingOptimisticMessages = new Map();
+let storageBucketUnavailable = false;
+const resolvedChunkMediaCache = new Map();
+let pausedUploadSession = null;
+let activeUploadRunning = false;
 
 // =========================================================
 // HELPERS
@@ -609,9 +616,11 @@ function loadMessages(options = {}) {
                     const isOverflow = cellIdx === 3 && overflowCount > 0;
                     const isVideo = item.kind === "video";
                     const thumbSrc = item.thumb || item.url || "";
-                    const mediaTag = isVideo && !item.thumb && item.url
-                        ? `<video src="${escapeHTML(item.url)}" muted playsinline preload="metadata"></video>`
-                        : `<img src="${escapeHTML(thumbSrc)}" alt="Shared media ${cellIdx + 1}" draggable="false">`;
+                    const isChunkedSrc = isChunkedMediaUrl(thumbSrc);
+                    const safeThumbSrc = isChunkedSrc ? (resolvedChunkMediaCache.get(thumbSrc) || "") : thumbSrc;
+                    const mediaTag = isVideo && !item.thumb && safeThumbSrc
+                        ? `<video src="${escapeHTML(safeThumbSrc)}" muted playsinline preload="metadata"></video>`
+                        : `<img src="${escapeHTML(safeThumbSrc)}" data-chunk-src="${isChunkedSrc ? escapeHTML(thumbSrc) : ""}" alt="Shared media ${cellIdx + 1}" draggable="false">`;
                     const videoOverlay = isVideo && !isOverflow
                         ? `<span class="mediaVideoPlayBtn" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span><span class="mediaVideoDuration">${escapeHTML(item.duration || "0:00")}</span>`
                         : "";
@@ -634,6 +643,14 @@ function loadMessages(options = {}) {
                 ${createReactionDisplay(msg)}
                 ${createMessageMeta(msg)}
             `;
+            wrapper.querySelectorAll("img[data-chunk-src]").forEach((imgEl) => {
+                const rawSrc = imgEl.getAttribute("data-chunk-src");
+                if (rawSrc) {
+                    resolveChunkedMediaUrl(rawSrc).then((url) => {
+                        if (url) imgEl.src = url;
+                    }).catch(() => {});
+                }
+            });
             wrapper.querySelectorAll(".mediaGridCell").forEach((cell) => {
                 cell.addEventListener("click", (e) => {
                     e.stopPropagation();
@@ -646,9 +663,12 @@ function loadMessages(options = {}) {
 
         if (msg.type === "video") {
             const poster = msg.thumb || "";
+            const isChunkedVideo = isChunkedMediaUrl(msg.video);
             const videoContent = poster
                 ? `<img src="${escapeHTML(poster)}" alt="Shared video" draggable="false">`
-                : `<video src="${escapeHTML(msg.video || "")}" muted playsinline preload="metadata"></video>`;
+                : isChunkedVideo
+                    ? `<div style="width:220px;height:150px;background:#0d1821;border-radius:10px;"></div>`
+                    : `<video src="${escapeHTML(msg.video || "")}" muted playsinline preload="metadata"></video>`;
             const captionHtml = msg.text
                 ? `<div class="mediaCaptionText">${escapeHTML(msg.text)}</div>`
                 : "";
@@ -679,11 +699,12 @@ function loadMessages(options = {}) {
             const captionHtml = msg.text
                 ? `<div class="mediaCaptionText">${escapeHTML(msg.text)}</div>`
                 : "";
+            const initialImgSrc = isChunkedMediaUrl(msg.image) ? "" : (msg.image || "");
             wrapper.innerHTML = `
                 ${forwarded}
                 ${replyInside}
                 <div class="chatImageBox">
-                    <img src="${escapeHTML(msg.image || "")}" class="chatImage" alt="Shared image" draggable="false">
+                    <img src="${escapeHTML(initialImgSrc)}" class="chatImage" alt="Shared image" draggable="false">
                 </div>
                 ${captionHtml}
                 ${createReactionDisplay(msg)}
@@ -691,6 +712,11 @@ function loadMessages(options = {}) {
             `;
             const image = wrapper.querySelector(".chatImage");
             if (image) {
+                if (isChunkedMediaUrl(msg.image)) {
+                    resolveChunkedMediaUrl(msg.image).then((url) => {
+                        if (url) image.src = url;
+                    }).catch(() => {});
+                }
                 image.addEventListener("click", (e) => {
                     e.stopPropagation();
                     openImagePreview(index);
@@ -716,10 +742,11 @@ function loadMessages(options = {}) {
             `;
             const fileBox = wrapper.querySelector(".fileMessage");
             if (fileBox && msg.fileData) {
-                fileBox.addEventListener("click", (e) => {
+                fileBox.addEventListener("click", async (e) => {
                     e.stopPropagation();
+                    const href = await resolveChunkedMediaUrl(msg.fileData);
                     const a = document.createElement("a");
-                    a.href = msg.fileData;
+                    a.href = href;
                     a.download = msg.fileName || "file";
                     a.click();
                 });
@@ -794,13 +821,15 @@ function restoreSelection() {
 // =========================================================
 // CORE FIRESTORE MESSAGE DISPATCH
 // =========================================================
-async function persistMessageToChat(targetChatId, payload, recipientUid) {
+async function persistMessageToChat(targetChatId, payload, recipientUid, preAllocatedMsgId = "") {
     const now = Date.now();
     const resolvedMode = payload.mode === "text" || payload.mode === "data"
         ? payload.mode
         : (isTextMode() ? "text" : "data");
     const isAdminChat = targetChatId === getAdminChatId(currentUser.uid);
-    const msgRef = doc(collection(db, "chats", targetChatId, "messages"));
+    const msgRef = preAllocatedMsgId
+        ? doc(db, "chats", targetChatId, "messages", preAllocatedMsgId)
+        : doc(collection(db, "chats", targetChatId, "messages"));
     const docPayload = {
         ...payload,
         mode: resolvedMode,
@@ -1817,10 +1846,22 @@ if (wallpaperBtn) {
     });
 }
 
+function isVideoFile(file) {
+    if (!file) return false;
+    if (file.type && file.type.startsWith("video/")) return true;
+    return /\.(mp4|mov|webm|m4v|3gp|mkv|avi|ogv|mts|m2ts)$/i.test(file.name || "");
+}
+
+function isImageFile(file) {
+    if (!file) return false;
+    if (file.type && file.type.startsWith("image/")) return true;
+    return /\.(jpg|jpeg|png|gif|webp|bmp|heic|heif|avif)$/i.test(file.name || "");
+}
+
 if (galleryInput) {
     galleryInput.addEventListener("change", function () {
         const files = Array.from(this.files || []).filter(
-            (f) => f.type.startsWith("image/") || f.type.startsWith("video/")
+            (f) => isImageFile(f) || isVideoFile(f)
         );
         if (files.length === 0) {
             if (this.files && this.files.length > 0) {
@@ -1830,7 +1871,7 @@ if (galleryInput) {
             return;
         }
         if (files.length === 1) {
-            if (files[0].type.startsWith("video/")) {
+            if (isVideoFile(files[0])) {
                 prepareVideoAttachment(files[0]);
             } else {
                 prepareImageAttachment(files[0]);
@@ -1938,35 +1979,299 @@ function dataUrlToBlob(dataUrl) {
     return new Blob([arr], { type: mime });
 }
 
-function setMediaUploadProgress(visible, text = "", pct = 0) {
+function setMediaUploadProgress(visible, text = "", pct = 0, options = {}) {
     if (!mediaUploadProgressBar) return;
     if (!visible) {
         mediaUploadProgressBar.hidden = true;
+        mediaUploadProgressBar.classList.remove("is-error");
+        if (mediaUploadResumeBtn) {
+            mediaUploadResumeBtn.hidden = true;
+            mediaUploadResumeBtn.disabled = false;
+        }
+        if (mediaUploadDismissBtn) mediaUploadDismissBtn.hidden = true;
         return;
     }
+    const isError = Boolean(options.isError);
+    const showResume = Boolean(options.showResume);
     mediaUploadProgressBar.hidden = false;
+    mediaUploadProgressBar.classList.toggle("is-error", isError);
     if (mediaUploadProgressText) mediaUploadProgressText.textContent = text;
     const clampedPct = Math.max(0, Math.min(100, Math.round(pct)));
     if (mediaUploadProgressPct) mediaUploadProgressPct.textContent = `${clampedPct}%`;
     if (mediaUploadProgressFill) mediaUploadProgressFill.style.width = `${clampedPct}%`;
+    if (mediaUploadResumeBtn) {
+        mediaUploadResumeBtn.hidden = !showResume;
+        mediaUploadResumeBtn.textContent = options.resumeLabel || "Resume";
+        mediaUploadResumeBtn.disabled = false;
+    }
+    if (mediaUploadDismissBtn) {
+        mediaUploadDismissBtn.hidden = !showResume;
+    }
 }
 
 function sanitizeStorageName(name) {
     return String(name || "media").replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80);
 }
 
-async function uploadMediaBlob(blob, folder, fileName, onProgress) {
-    const path = `chats/${chatId}/${folder}/${currentUser.uid}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}_${sanitizeStorageName(fileName)}`;
-    try {
-        const res = await uploadMediaBlobToStorage(path, blob, onProgress);
-        return res.url;
-    } catch (storageErr) {
-        // Inline Firestore fallback only for small payloads (< 620 KB) when Storage is unavailable
-        if (blob.size <= 620 * 1024) {
-            return readFileAsDataUrl(blob);
-        }
-        throw storageErr;
+function isChunkedMediaUrl(url) {
+    return typeof url === "string" && url.startsWith("aizer-chunked://");
+}
+
+function blobSliceToBase64(slice) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+            const res = String(reader.result || "");
+            const commaIdx = res.indexOf(",");
+            resolve(commaIdx >= 0 ? res.slice(commaIdx + 1) : res);
+        };
+        reader.onerror = () => reject(new Error("Could not encode media chunk"));
+        reader.readAsDataURL(slice);
+    });
+}
+
+function base64ToUint8Array(b64) {
+    const bin = atob(b64 || "");
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i += 1) {
+        bytes[i] = bin.charCodeAt(i);
     }
+    return bytes;
+}
+
+async function resolveChunkedMediaUrl(url) {
+    if (!isChunkedMediaUrl(url)) return url || "";
+    if (resolvedChunkMediaCache.has(url)) {
+        return resolvedChunkMediaCache.get(url);
+    }
+    try {
+        const parsed = new URL(url.replace("aizer-chunked://", "https://aizer.local/"));
+        const parts = parsed.pathname.split("/").filter(Boolean);
+        const targetChatId = decodeURIComponent(parts[0] || chatId);
+        const targetMsgId = decodeURIComponent(parts[1] || "");
+        const mimeType = parsed.searchParams.get("mime") || "video/mp4";
+        const prefix = parsed.searchParams.get("prefix") || "";
+        if (!targetChatId || !targetMsgId) return "";
+
+        const snap = await getDocs(
+            query(
+                collection(db, "chats", targetChatId, "messages", targetMsgId, "chunks"),
+                orderBy("index", "asc")
+            )
+        );
+        const byteParts = [];
+        snap.forEach((docSnap) => {
+            if (prefix && !docSnap.id.startsWith(prefix)) return;
+            const d = docSnap.data();
+            if (d && d.data) {
+                byteParts.push(base64ToUint8Array(d.data));
+            }
+        });
+        if (byteParts.length === 0) return "";
+        const blob = new Blob(byteParts, { type: mimeType });
+        const objectUrl = URL.createObjectURL(blob);
+        resolvedChunkMediaCache.set(url, objectUrl);
+        return objectUrl;
+    } catch (err) {
+        console.error("Failed to load chunked media:", err);
+        return "";
+    }
+}
+
+function isStorageFatalError(err) {
+    const code = String(err?.code || "").toLowerCase();
+    const msg = String(err?.message || "").toLowerCase();
+    return (
+        code.includes("bucket-not-found") ||
+        code.includes("project-not-found") ||
+        code.includes("unauthorized") ||
+        code.includes("unauthenticated") ||
+        code.includes("retry-limit-exceeded") ||
+        code.includes("unknown") ||
+        msg.includes("404") ||
+        msg.includes("not found")
+    );
+}
+
+function delayMs(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function syncExistingChunksFromFirestore(messageId, uploadedChunks, chunkPrefix = "") {
+    if (!messageId || !chatId) return;
+    try {
+        const snap = await getDocs(collection(db, "chats", chatId, "messages", messageId, "chunks"));
+        snap.forEach((docSnap) => {
+            if (chunkPrefix && !docSnap.id.startsWith(chunkPrefix)) return;
+            const d = docSnap.data();
+            if (d && Number.isInteger(d.index) && d.index >= 0) {
+                uploadedChunks.add(d.index);
+            }
+        });
+    } catch {
+        // Best-effort sync; in-memory uploadedChunks still tracks completed indices
+    }
+}
+
+async function uploadChunkedBlobToFirestore(blob, messageId, onProgress, chunkPrefix = "", resumeState = null) {
+    if (!blob || blob.size === 0) {
+        throw new Error("Empty media blob");
+    }
+    const MAX_CHUNKED_FALLBACK_BYTES = 35 * 1024 * 1024;
+    if (blob.size > MAX_CHUNKED_FALLBACK_BYTES) {
+        throw new Error("STORAGE_CHUNK_LIMIT");
+    }
+
+    const CHUNK_RAW_BYTES = 480 * 1024; // ~640 KB base64 per chunk (< 750 KB rule limit)
+    const totalChunks = Math.max(1, Math.ceil(blob.size / CHUNK_RAW_BYTES));
+    const mimeType = String(blob.type || "video/mp4").slice(0, 80);
+    const now = Date.now();
+
+    const uploadedChunks = resumeState?.uploadedChunks instanceof Set
+        ? resumeState.uploadedChunks
+        : new Set();
+    if (resumeState) {
+        resumeState.uploadedChunks = uploadedChunks;
+        resumeState.totalChunks = totalChunks;
+    }
+
+    if (resumeState?.needsServerSync) {
+        await syncExistingChunksFromFirestore(messageId, uploadedChunks, chunkPrefix);
+        resumeState.needsServerSync = false;
+    }
+
+    const reportCurrentProgress = () => {
+        if (typeof onProgress !== "function") return;
+        const rawPct = Math.round((uploadedChunks.size / totalChunks) * 100);
+        const pct = Math.max(uploadedChunks.size > 0 ? rawPct : 2, Math.min(100, rawPct));
+        onProgress(pct, Math.min(blob.size, uploadedChunks.size * CHUNK_RAW_BYTES), blob.size);
+    };
+
+    reportCurrentProgress();
+
+    const remainingIndices = [];
+    for (let idx = 0; idx < totalChunks; idx += 1) {
+        if (!uploadedChunks.has(idx)) {
+            remainingIndices.push(idx);
+        }
+    }
+
+    if (remainingIndices.length > 0) {
+        try {
+            await mapWithConcurrency(remainingIndices, 5, async (idx) => {
+                if (uploadedChunks.has(idx)) return;
+                const slice = blob.slice(idx * CHUNK_RAW_BYTES, Math.min(blob.size, (idx + 1) * CHUNK_RAW_BYTES));
+                const b64 = await blobSliceToBase64(slice);
+                const chunkDocId = `${chunkPrefix}${idx}`;
+                const chunkRef = doc(db, "chats", chatId, "messages", messageId, "chunks", chunkDocId);
+
+                let lastChunkErr = null;
+                for (let attempt = 1; attempt <= 3; attempt += 1) {
+                    try {
+                        await setDoc(chunkRef, {
+                            senderId: currentUser.uid,
+                            index: idx,
+                            data: b64,
+                            mimeType,
+                            createdAt: serverTimestamp(),
+                            createdAtMs: now + idx
+                        });
+                        lastChunkErr = null;
+                        break;
+                    } catch (chunkErr) {
+                        lastChunkErr = chunkErr;
+                        // Check whether the write actually landed before an ACK drop (update rule forbids overwriting existing doc)
+                        await syncExistingChunksFromFirestore(messageId, uploadedChunks, chunkPrefix);
+                        if (uploadedChunks.has(idx)) {
+                            lastChunkErr = null;
+                            break;
+                        }
+                        if (attempt < 3) {
+                            await delayMs(attempt === 1 ? 450 : 1200);
+                        }
+                    }
+                }
+                if (lastChunkErr) {
+                    throw lastChunkErr;
+                }
+                uploadedChunks.add(idx);
+                reportCurrentProgress();
+            });
+        } catch (err) {
+            if (resumeState) {
+                resumeState.needsServerSync = true;
+            }
+            const wrapped = err instanceof Error ? err : new Error(String(err || "Chunk upload failed"));
+            wrapped.remainingChunks = Math.max(0, totalChunks - uploadedChunks.size);
+            wrapped.totalChunks = totalChunks;
+            throw wrapped;
+        }
+    }
+
+    const prefixQuery = chunkPrefix ? `&prefix=${encodeURIComponent(chunkPrefix)}` : "";
+    const markerUrl = `aizer-chunked://${encodeURIComponent(chatId)}/${encodeURIComponent(messageId)}?count=${totalChunks}&mime=${encodeURIComponent(mimeType)}${prefixQuery}`;
+    resolvedChunkMediaCache.set(markerUrl, URL.createObjectURL(blob));
+    return markerUrl;
+}
+
+async function uploadMediaBlob(blob, folder, fileName, onProgress, messageId = "", chunkPrefix = "", resumeState = null) {
+    if (!storageBucketUnavailable) {
+        const bucketReady = await isStorageBucketReady();
+        if (!bucketReady) {
+            storageBucketUnavailable = true;
+        }
+    }
+
+    if (!storageBucketUnavailable) {
+        const path = `chats/${chatId}/${folder}/${currentUser.uid}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}_${sanitizeStorageName(fileName)}`;
+        try {
+            const res = await uploadMediaBlobToStorage(path, blob, onProgress);
+            return res.url;
+        } catch (storageErr) {
+            if (isStorageFatalError(storageErr)) {
+                storageBucketUnavailable = true;
+            } else {
+                throw storageErr;
+            }
+            if (blob.size <= 620 * 1024) {
+                return readFileAsDataUrl(blob);
+            }
+            if (messageId) {
+                return uploadChunkedBlobToFirestore(blob, messageId, onProgress, chunkPrefix, resumeState);
+            }
+            throw storageErr;
+        }
+    }
+
+    if (blob.size <= 620 * 1024) {
+        if (typeof onProgress === "function") onProgress(100, blob.size, blob.size);
+        return readFileAsDataUrl(blob);
+    }
+    if (messageId) {
+        return uploadChunkedBlobToFirestore(blob, messageId, onProgress, chunkPrefix, resumeState);
+    }
+    throw new Error("Storage unavailable and no messageId provided");
+}
+
+async function uploadMediaBlobWithRetry(blob, folder, fileName, onProgress, messageId = "", chunkPrefix = "", resumeState = null) {
+    let lastErr = null;
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+        try {
+            return await uploadMediaBlob(blob, folder, fileName, onProgress, messageId, chunkPrefix, resumeState);
+        } catch (err) {
+            lastErr = err;
+            if (err?.message === "STORAGE_CHUNK_LIMIT" || err?.message === "VIDEO_TOO_LONG_TRIM") {
+                throw err;
+            }
+            if (resumeState) {
+                resumeState.needsServerSync = true;
+            }
+            if (attempt < 2) {
+                await delayMs(900);
+            }
+        }
+    }
+    throw lastErr;
 }
 
 function extractVideoMetaAndThumb(file) {
@@ -1984,6 +2289,12 @@ function extractVideoMetaAndThumb(file) {
             if (settled) return;
             settled = true;
             clearTimeout(timeoutId);
+            try {
+                video.removeAttribute("src");
+                video.load();
+            } catch {
+                // Ignore cleanup error
+            }
             URL.revokeObjectURL(objectUrl);
             resolve({
                 duration: durationStr,
@@ -1997,7 +2308,7 @@ function extractVideoMetaAndThumb(file) {
         timeoutId = setTimeout(() => {
             const dur = Number.isFinite(video.duration) ? video.duration : 0;
             finish(formatVideoDurationSec(dur), dur, video.videoWidth || 0, video.videoHeight || 0, "");
-        }, 1800);
+        }, 4000);
 
         video.onloadedmetadata = () => {
             const durationSec = Number.isFinite(video.duration) ? video.duration : 0;
@@ -2033,20 +2344,28 @@ function extractVideoMetaAndThumb(file) {
     });
 }
 
-async function compressVideoFile(file, meta, onCompressProgress) {
-    const durationSec = Math.max(1, Number(meta?.durationSec || 0));
+async function compressVideoFile(file, meta, onCompressProgress, options = {}) {
+    const maxDim = Number(options.maxDim || 1280);
+    const maxMinDim = Number(options.maxMinDim || 720);
+    const captureFps = Number(options.fps || 30);
+    const bitrateFactor = Number(options.bitrateFactor || 1);
+    const allowAudio = options.allowAudio !== false;
+    const throwOnStall = Boolean(options.throwOnStall);
+
+    let effectiveDurationSec = Math.max(1, Number(meta?.durationSec || 0));
     const srcW = Number(meta?.width || 0);
     const srcH = Number(meta?.height || 0);
 
     // 4 MB floor avoids slow 1x re-encoding on short 1-10s clips while keeping >15 MB/min & 50 MB caps for longer videos
     const maxBytesByDuration = Math.min(
         TARGET_COMPRESSED_VIDEO_BYTES,
-        Math.max(4 * 1024 * 1024, (durationSec / 60) * MAX_VIDEO_BYTES_PER_MINUTE)
+        Math.max(4 * 1024 * 1024, (effectiveDurationSec / 60) * MAX_VIDEO_BYTES_PER_MINUTE)
     );
-    const exceeds720p = Math.max(srcW, srcH) > 1280 || Math.min(srcW, srcH) > 720;
+    const exceeds720p = srcW > 0 && srcH > 0 && (Math.max(srcW, srcH) > maxDim || Math.min(srcW, srcH) > maxMinDim);
+    const knownMetaComplete = Number(meta?.durationSec || 0) > 0 && srcW > 0 && srcH > 0;
     const exceedsTargetSize = file.size > maxBytesByDuration || file.size > TARGET_COMPRESSED_VIDEO_BYTES;
 
-    if (!exceeds720p && !exceedsTargetSize) {
+    if (knownMetaComplete && !exceeds720p && !exceedsTargetSize) {
         if (file.size > MAX_SINGLE_VIDEO_BYTES) {
             throw new Error("VIDEO_TOO_LONG_TRIM");
         }
@@ -2060,14 +2379,6 @@ async function compressVideoFile(file, meta, onCompressProgress) {
         return file;
     }
 
-    const mimeCandidates = [
-        "video/webm;codecs=vp9,opus",
-        "video/webm;codecs=vp8,opus",
-        "video/webm",
-        "video/mp4"
-    ];
-    const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || "";
-
     const objectUrl = URL.createObjectURL(file);
     try {
         const resultBlob = await new Promise((resolve, reject) => {
@@ -2078,11 +2389,31 @@ async function compressVideoFile(file, meta, onCompressProgress) {
             video.src = objectUrl;
 
             let recorder = null;
+            let activeStream = null;
             let rafId = 0;
             let vfcId = 0;
+            let safetyTimer = 0;
+            let watchdogTimer = 0;
+            let stopFallbackTimer = 0;
+            let recorderStopping = false;
             let settled = false;
 
-            const cleanup = () => {
+            const stopAllTracks = () => {
+                if (!activeStream) return;
+                try {
+                    activeStream.getTracks().forEach((t) => {
+                        try {
+                            t.stop();
+                        } catch {
+                            // Ignore
+                        }
+                    });
+                } catch {
+                    // Ignore
+                }
+            };
+
+            const cancelFrameLoop = () => {
                 cancelAnimationFrame(rafId);
                 if (vfcId && typeof video.cancelVideoFrameCallback === "function") {
                     try {
@@ -2091,26 +2422,75 @@ async function compressVideoFile(file, meta, onCompressProgress) {
                         // Ignore
                     }
                 }
+                rafId = 0;
+                vfcId = 0;
+            };
+
+            const cleanup = () => {
+                clearTimeout(safetyTimer);
+                clearInterval(watchdogTimer);
+                clearTimeout(stopFallbackTimer);
+                cancelFrameLoop();
+                stopAllTracks();
                 try {
                     video.pause();
+                    video.removeAttribute("src");
+                    video.load();
                 } catch {
                     // Ignore
                 }
                 URL.revokeObjectURL(objectUrl);
             };
 
+            const failOrFallback = (code) => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                if (throwOnStall) {
+                    reject(new Error(code));
+                } else {
+                    resolve(file);
+                }
+            };
+
+            const resetSafetyTimer = (durSec) => {
+                clearTimeout(safetyTimer);
+                safetyTimer = setTimeout(() => {
+                    failOrFallback("VIDEO_COMPRESSION_STALLED");
+                }, Math.max(15000, durSec * 1500 + 8000));
+            };
+
+            resetSafetyTimer(effectiveDurationSec);
+
             video.onerror = () => {
                 if (settled) return;
                 settled = true;
                 cleanup();
-                reject(new Error("Video decode failed"));
+                reject(new Error("VIDEO_COMPRESSION_FAILED"));
             };
 
             video.onloadedmetadata = async () => {
                 try {
                     const w0 = video.videoWidth || 1280;
                     const h0 = video.videoHeight || 720;
-                    const scale = Math.min(1, 1280 / Math.max(w0, h0), 720 / Math.min(w0, h0));
+                    if (Number.isFinite(video.duration) && video.duration > 0) {
+                        effectiveDurationSec = Math.max(0.5, video.duration);
+                        resetSafetyTimer(effectiveDurationSec);
+                    }
+
+                    const realExceeds720p = Math.max(w0, h0) > maxDim || Math.min(w0, h0) > maxMinDim;
+                    const realMaxBytesByDuration = Math.min(
+                        TARGET_COMPRESSED_VIDEO_BYTES,
+                        Math.max(4 * 1024 * 1024, (effectiveDurationSec / 60) * MAX_VIDEO_BYTES_PER_MINUTE)
+                    );
+                    if (!realExceeds720p && file.size <= realMaxBytesByDuration && file.size <= TARGET_COMPRESSED_VIDEO_BYTES) {
+                        settled = true;
+                        cleanup();
+                        resolve(file);
+                        return;
+                    }
+
+                    const scale = Math.min(1, maxDim / Math.max(w0, h0), maxMinDim / Math.min(w0, h0));
                     const outW = Math.max(2, Math.floor((w0 * scale) / 2) * 2);
                     const outH = Math.max(2, Math.floor((h0 * scale) / 2) * 2);
 
@@ -2119,67 +2499,121 @@ async function compressVideoFile(file, meta, onCompressProgress) {
                     canvas.height = outH;
                     const ctx = canvas.getContext("2d");
                     if (!ctx || typeof canvas.captureStream !== "function") {
+                        settled = true;
                         cleanup();
                         resolve(file);
                         return;
                     }
 
-                    const canvasStream = canvas.captureStream(30);
+                    const canvasStream = canvas.captureStream(captureFps);
                     const combinedTracks = [...canvasStream.getVideoTracks()];
-                    try {
-                        const vStream = typeof video.captureStream === "function"
-                            ? video.captureStream()
-                            : typeof video.mozCaptureStream === "function"
-                                ? video.mozCaptureStream()
-                                : null;
-                        if (vStream) {
-                            vStream.getAudioTracks().forEach((t) => combinedTracks.push(t));
+                    let hasAudioTrack = false;
+                    if (allowAudio) {
+                        try {
+                            const vStream = typeof video.captureStream === "function"
+                                ? video.captureStream()
+                                : typeof video.mozCaptureStream === "function"
+                                    ? video.mozCaptureStream()
+                                    : null;
+                            if (vStream) {
+                                const audioTracks = vStream.getAudioTracks();
+                                if (audioTracks.length > 0) {
+                                    hasAudioTrack = true;
+                                    audioTracks.forEach((t) => combinedTracks.push(t));
+                                }
+                            }
+                        } catch {
+                            // Ignore cross/unsupported audio track extraction
                         }
-                    } catch {
-                        // Ignore cross/unsupported audio track extraction
                     }
 
-                    const stream = new MediaStream(combinedTracks);
+                    const mimeCandidates = hasAudioTrack
+                        ? [
+                            "video/webm;codecs=vp8,opus",
+                            "video/webm;codecs=vp9,opus",
+                            "video/webm",
+                            "video/mp4"
+                        ]
+                        : [
+                            "video/webm;codecs=vp8",
+                            "video/webm",
+                            "video/mp4"
+                        ];
+                    const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || "";
+
+                    activeStream = new MediaStream(combinedTracks);
                     const maxBpsByMin = Math.floor((MAX_VIDEO_BYTES_PER_MINUTE * 8) / 60);
-                    const maxBpsBy50Mb = Math.floor(((TARGET_COMPRESSED_VIDEO_BYTES * 0.94) * 8) / Math.max(1, durationSec));
-                    const targetTotalBps = Math.max(400_000, Math.min(maxBpsByMin, maxBpsBy50Mb));
-                    const videoBitsPerSecond = Math.max(320_000, targetTotalBps - 96_000);
+                    const maxBpsBy50Mb = Math.floor(((TARGET_COMPRESSED_VIDEO_BYTES * 0.94) * 8) / Math.max(1, effectiveDurationSec));
+                    const targetTotalBps = Math.max(400_000, Math.min(maxBpsByMin, maxBpsBy50Mb) * bitrateFactor);
+                    const videoBitsPerSecond = Math.max(280_000, Math.round(targetTotalBps - 96_000));
 
                     const recOptions = mimeType
                         ? { mimeType, videoBitsPerSecond }
                         : { videoBitsPerSecond };
-                    recorder = new MediaRecorder(stream, recOptions);
+                    recorder = new MediaRecorder(activeStream, recOptions);
                     const chunks = [];
                     recorder.ondataavailable = (ev) => {
                         if (ev.data && ev.data.size > 0) chunks.push(ev.data);
                     };
-                    recorder.onstop = () => {
+
+                    const finalizeRecordedChunks = () => {
                         if (settled) return;
                         settled = true;
                         cleanup();
                         const outBlob = new Blob(chunks, { type: recorder?.mimeType || "video/webm" });
                         if (outBlob.size === 0) {
-                            resolve(file);
+                            if (throwOnStall) {
+                                reject(new Error("VIDEO_COMPRESSION_FAILED"));
+                            } else {
+                                resolve(file);
+                            }
                         } else if (outBlob.size > file.size && file.size <= TARGET_COMPRESSED_VIDEO_BYTES) {
                             resolve(file);
                         } else {
                             resolve(outBlob);
                         }
                     };
+
+                    recorder.onstop = finalizeRecordedChunks;
                     recorder.onerror = () => {
-                        if (settled) return;
-                        settled = true;
-                        cleanup();
-                        resolve(file);
+                        failOrFallback("VIDEO_COMPRESSION_STALLED");
+                    };
+
+                    const triggerRecorderStop = () => {
+                        if (settled || recorderStopping) return;
+                        recorderStopping = true;
+                        cancelFrameLoop();
+                        try {
+                            ctx.drawImage(video, 0, 0, outW, outH);
+                        } catch {
+                            // Ignore final frame draw error
+                        }
+                        if (recorder && recorder.state !== "inactive") {
+                            try {
+                                recorder.stop();
+                            } catch {
+                                finalizeRecordedChunks();
+                                return;
+                            }
+                            stopFallbackTimer = setTimeout(() => {
+                                finalizeRecordedChunks();
+                            }, 2000);
+                        } else {
+                            finalizeRecordedChunks();
+                        }
                     };
 
                     const useVfc = typeof video.requestVideoFrameCallback === "function";
                     const drawFrame = () => {
-                        if (settled) return;
-                        if (!video.paused && !video.ended) {
+                        if (settled || recorderStopping) return;
+                        if (video.ended) {
+                            triggerRecorderStop();
+                            return;
+                        }
+                        if (!video.paused) {
                             ctx.drawImage(video, 0, 0, outW, outH);
-                            if (typeof onCompressProgress === "function" && durationSec > 0) {
-                                onCompressProgress(Math.min(99, Math.round((video.currentTime / durationSec) * 100)));
+                            if (typeof onCompressProgress === "function" && effectiveDurationSec > 0) {
+                                onCompressProgress(Math.min(99, Math.round((video.currentTime / effectiveDurationSec) * 100)));
                             }
                             if (useVfc) {
                                 vfcId = video.requestVideoFrameCallback(drawFrame);
@@ -2189,22 +2623,39 @@ async function compressVideoFile(file, meta, onCompressProgress) {
                         }
                     };
 
-                    video.onended = () => {
-                        cancelAnimationFrame(rafId);
-                        ctx.drawImage(video, 0, 0, outW, outH);
-                        if (recorder && recorder.state !== "inactive") {
-                            recorder.stop();
+                    video.onended = triggerRecorderStop;
+
+                    let lastTime = -1;
+                    let stallSeconds = 0;
+                    watchdogTimer = setInterval(() => {
+                        if (settled || recorderStopping) return;
+                        if (video.ended || (effectiveDurationSec > 0 && video.currentTime >= effectiveDurationSec - 0.05 && stallSeconds >= 1)) {
+                            triggerRecorderStop();
+                            return;
                         }
-                    };
+                        if (video.paused && !video.ended) {
+                            video.play().then(drawFrame).catch(() => {});
+                        }
+                        if (Math.abs(video.currentTime - lastTime) < 0.01) {
+                            stallSeconds += 1;
+                            if (stallSeconds >= 5) {
+                                if (chunks.length > 0 && video.currentTime >= effectiveDurationSec * 0.85) {
+                                    triggerRecorderStop();
+                                } else {
+                                    failOrFallback("VIDEO_COMPRESSION_STALLED");
+                                }
+                            }
+                        } else {
+                            lastTime = video.currentTime;
+                            stallSeconds = 0;
+                        }
+                    }, 1000);
 
                     recorder.start(1000);
                     await video.play();
                     drawFrame();
                 } catch {
-                    if (settled) return;
-                    settled = true;
-                    cleanup();
-                    resolve(file);
+                    failOrFallback("VIDEO_COMPRESSION_FAILED");
                 }
             };
         });
@@ -2215,11 +2666,50 @@ async function compressVideoFile(file, meta, onCompressProgress) {
         return resultBlob;
     } catch (err) {
         if (err?.message === "VIDEO_TOO_LONG_TRIM") throw err;
+        if (throwOnStall) throw err;
         if (file.size > MAX_SINGLE_VIDEO_BYTES) {
             throw new Error("VIDEO_TOO_LONG_TRIM");
         }
         return file;
     }
+}
+
+async function compressVideoWithRetry(file, meta, onCompressProgress, stepLabel = "Sending 1/1...", onStatusLabel = null) {
+    const presets = [
+        { maxDim: 1280, maxMinDim: 720, fps: 30, bitrateFactor: 1.0, allowAudio: true, throwOnStall: true },
+        { maxDim: 854, maxMinDim: 480, fps: 24, bitrateFactor: 0.72, allowAudio: true, throwOnStall: true },
+        { maxDim: 854, maxMinDim: 480, fps: 24, bitrateFactor: 0.6, allowAudio: false, throwOnStall: true }
+    ];
+
+    let lastErr = null;
+    for (let idx = 0; idx < presets.length; idx += 1) {
+        const attempt = idx + 1;
+        if (attempt > 1) {
+            const backoffMs = attempt === 2 ? 600 : 1400;
+            if (typeof onStatusLabel === "function") {
+                onStatusLabel(`${stepLabel} Retrying compression (${attempt}/3)...`, 10);
+            }
+            await delayMs(backoffMs);
+        }
+        try {
+            return await compressVideoFile(file, meta, onCompressProgress, presets[idx]);
+        } catch (err) {
+            lastErr = err;
+            if (err?.message === "VIDEO_TOO_LONG_TRIM") {
+                throw err;
+            }
+        }
+    }
+
+    // Final graceful fallback to original file only if it can be uploaded directly within active limits
+    const maxDirectBytes = storageBucketUnavailable ? 35 * 1024 * 1024 : TARGET_COMPRESSED_VIDEO_BYTES;
+    if (file.size <= maxDirectBytes) {
+        return file;
+    }
+    if (file.size > MAX_SINGLE_VIDEO_BYTES) {
+        throw new Error("VIDEO_TOO_LONG_TRIM");
+    }
+    throw lastErr || new Error("VIDEO_COMPRESSION_FAILED");
 }
 
 async function prepareImageAttachment(file) {
@@ -2270,16 +2760,30 @@ async function prepareVideoAttachment(file) {
     }
 }
 
+async function mapWithConcurrency(items, concurrency, mapper) {
+    const results = new Array(items.length);
+    let nextIdx = 0;
+    const worker = async () => {
+        while (nextIdx < items.length) {
+            const i = nextIdx++;
+            results[i] = await mapper(items[i], i);
+        }
+    };
+    const count = Math.min(concurrency, items.length);
+    await Promise.all(Array.from({ length: count }, worker));
+    return results;
+}
+
 async function prepareMediaGroupAttachment(files) {
     try {
         const validFiles = [];
         for (const file of files) {
-            if (file.type.startsWith("video/") && file.size > MAX_SINGLE_VIDEO_BYTES) {
+            if (isVideoFile(file) && file.size > MAX_SINGLE_VIDEO_BYTES) {
                 showToast("Video too long, trim?");
                 if (galleryInput) galleryInput.value = "";
                 return;
             }
-            if (file.type.startsWith("image/") && file.size > MAX_IMAGE_BYTES) {
+            if (isImageFile(file) && file.size > MAX_IMAGE_BYTES) {
                 showToast(`${file.name} exceeds 20 MB image limit.`);
                 continue;
             }
@@ -2294,49 +2798,47 @@ async function prepareMediaGroupAttachment(files) {
         const totalSize = validFiles.reduce((sum, f) => sum + f.size, 0);
         const maxDim = validFiles.length > 4 ? 1080 : 1440;
 
-        // Extract thumbnails & resize images in parallel instead of serially
-        const prepared = await Promise.all(
-            validFiles.map(async (file) => {
-                if (file.type.startsWith("video/")) {
-                    const meta = await extractVideoMetaAndThumb(file);
-                    const objectUrl = URL.createObjectURL(file);
-                    return {
-                        entry: {
-                            kind: "video",
-                            file,
-                            meta,
-                            previewUrl: objectUrl,
-                            thumb: meta.thumb,
-                            duration: meta.duration,
-                            fileName: file.name
-                        },
-                        preview: {
-                            kind: "video",
-                            url: objectUrl,
-                            thumb: meta.thumb,
-                            duration: meta.duration,
-                            fileName: file.name
-                        }
-                    };
-                }
-                const imgBlob = await compressImageToBlob(file, maxDim, 0.78);
-                const objectUrl = URL.createObjectURL(imgBlob);
+        // Bound concurrency to 2 decoders so mobile hardware decoders never stall on 5+ videos
+        const prepared = await mapWithConcurrency(validFiles, 2, async (file) => {
+            if (isVideoFile(file)) {
+                const meta = await extractVideoMetaAndThumb(file);
+                const objectUrl = URL.createObjectURL(file);
                 return {
                     entry: {
-                        kind: "image",
+                        kind: "video",
                         file,
-                        compressedBlob: imgBlob,
+                        meta,
                         previewUrl: objectUrl,
+                        thumb: meta.thumb,
+                        duration: meta.duration,
                         fileName: file.name
                     },
                     preview: {
-                        kind: "image",
+                        kind: "video",
                         url: objectUrl,
+                        thumb: meta.thumb,
+                        duration: meta.duration,
                         fileName: file.name
                     }
                 };
-            })
-        );
+            }
+            const imgBlob = await compressImageToBlob(file, maxDim, 0.78);
+            const objectUrl = URL.createObjectURL(imgBlob);
+            return {
+                entry: {
+                    kind: "image",
+                    file,
+                    compressedBlob: imgBlob,
+                    previewUrl: objectUrl,
+                    fileName: file.name
+                },
+                preview: {
+                    kind: "image",
+                    url: objectUrl,
+                    fileName: file.name
+                }
+            };
+        });
 
         const rawEntries = prepared.map((p) => p.entry);
         const previewItems = prepared.map((p) => p.preview);
@@ -2494,6 +2996,291 @@ function buildReplyFields() {
     return fields;
 }
 
+function createUploadSessionFromPending(pendingAtt, caption, replyFields) {
+    const entries = pendingAtt.type === "videoBatch"
+        ? (pendingAtt.entries || [])
+        : [
+            {
+                kind: "video",
+                file: pendingAtt.rawFile,
+                meta: pendingAtt.meta,
+                thumb: pendingAtt.thumb,
+                duration: pendingAtt.duration,
+                fileName: pendingAtt.fileName
+            }
+        ];
+
+    return {
+        id: `session_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        attachment: pendingAtt,
+        caption,
+        replyFields,
+        targetChatId: chatId,
+        targetPartnerUid: partnerInfo.uid,
+        cumulativeVideoBytes: 0,
+        lastPct: 5,
+        items: entries.map((entry, idx) => ({
+            index: idx,
+            kind: entry.kind,
+            entry,
+            status: "pending",
+            compressedBlob: null,
+            messageId: "",
+            uploadedChunks: new Set(),
+            totalChunks: 0,
+            needsServerSync: false
+        }))
+    };
+}
+
+function dismissPausedUploadSession() {
+    if (pausedUploadSession?.attachment) {
+        revokeAttachmentUrls(pausedUploadSession.attachment);
+    }
+    pausedUploadSession = null;
+    setMediaUploadProgress(false);
+}
+
+async function runVideoUploadSession(session) {
+    if (!session || activeUploadRunning) return;
+    activeUploadRunning = true;
+    pausedUploadSession = null;
+
+    const queue = session.items || [];
+    const total = queue.length;
+    const compressionJobs = new Map();
+
+    const startCompressionJob = (idx, reportProgress = false) => {
+        if (idx < 0 || idx >= total) return null;
+        const segment = queue[idx];
+        if (!segment || segment.kind !== "video" || segment.status === "sent") return null;
+        if (segment.compressedBlob) return Promise.resolve(segment.compressedBlob);
+        if (compressionJobs.has(idx)) return compressionJobs.get(idx);
+
+        const stepLabel = `Sending ${idx + 1}/${total}...`;
+        const job = compressVideoWithRetry(
+            segment.entry.file,
+            segment.entry.meta,
+            reportProgress
+                ? (pct) => {
+                    const mappedPct = Math.round(pct * 0.45);
+                    session.lastPct = mappedPct;
+                    setMediaUploadProgress(true, `${stepLabel} Compressing (720p)`, mappedPct);
+                }
+                : undefined,
+            stepLabel,
+            reportProgress
+                ? (statusText, pctVal) => {
+                    session.lastPct = pctVal;
+                    setMediaUploadProgress(true, statusText, pctVal);
+                }
+                : null
+        ).then((blob) => {
+            segment.compressedBlob = blob;
+            return blob;
+        });
+        compressionJobs.set(idx, job);
+        return job;
+    };
+
+    try {
+        for (let i = 0; i < total; i += 1) {
+            const segment = queue[i];
+            if (!segment || segment.status === "sent") continue;
+            const entry = segment.entry;
+            const stepLabel = `Sending ${i + 1}/${total}...`;
+
+            if (segment.kind === "video") {
+                let compressedBlob = segment.compressedBlob;
+                if (!compressedBlob) {
+                    session.lastPct = 5;
+                    setMediaUploadProgress(true, `${stepLabel} Preparing video`, 5);
+                    try {
+                        compressedBlob = await startCompressionJob(i, true);
+                    } catch (vidErr) {
+                        if (vidErr?.message === "VIDEO_TOO_LONG_TRIM") {
+                            showToast("Video too long, trim?");
+                            pausedUploadSession = null;
+                            revokeAttachmentUrls(session.attachment);
+                            setMediaUploadProgress(false);
+                            return;
+                        }
+                        throw Object.assign(vidErr instanceof Error ? vidErr : new Error("Compression failed"), {
+                            failedIndex: i,
+                            stage: "compression"
+                        });
+                    }
+                }
+
+                if (compressedBlob.size > MAX_SINGLE_VIDEO_BYTES || session.cumulativeVideoBytes + compressedBlob.size > MAX_VIDEO_BATCH_TOTAL_BYTES) {
+                    showToast("Video too long, trim?");
+                    pausedUploadSession = null;
+                    revokeAttachmentUrls(session.attachment);
+                    setMediaUploadProgress(false);
+                    return;
+                }
+
+                // Pre-compress next pending video in queue while current video uploads
+                for (let nextIdx = i + 1; nextIdx < total; nextIdx += 1) {
+                    if (queue[nextIdx].kind === "video" && queue[nextIdx].status !== "sent" && !queue[nextIdx].compressedBlob) {
+                        startCompressionJob(nextIdx, false)?.catch(() => {});
+                        break;
+                    }
+                }
+
+                if (!segment.messageId) {
+                    segment.messageId = doc(collection(db, "chats", session.targetChatId, "messages")).id;
+                }
+
+                const resumePct = segment.totalChunks > 0
+                    ? 45 + Math.round((segment.uploadedChunks.size / segment.totalChunks) * 55)
+                    : 46;
+                session.lastPct = resumePct;
+                setMediaUploadProgress(true, `${stepLabel} Uploading...`, resumePct);
+
+                let videoUrl;
+                try {
+                    videoUrl = await uploadMediaBlobWithRetry(
+                        compressedBlob,
+                        "videos",
+                        entry.fileName,
+                        (pct) => {
+                            const mapped = 45 + Math.round(pct * 0.55);
+                            session.lastPct = mapped;
+                            setMediaUploadProgress(true, `${stepLabel} Uploading...`, mapped);
+                        },
+                        segment.messageId,
+                        "",
+                        segment
+                    );
+                } catch (upErr) {
+                    throw Object.assign(upErr instanceof Error ? upErr : new Error("Upload failed"), {
+                        failedIndex: i,
+                        stage: "upload"
+                    });
+                }
+
+                const safeThumb = entry.thumb && entry.thumb.length <= 280000 ? entry.thumb : "";
+                const msgPayload = {
+                    type: "video",
+                    mode: "data",
+                    video: videoUrl,
+                    fileName: String(entry.fileName || "video.mp4").slice(0, 180),
+                    fileSize: formatFileSize(compressedBlob.size),
+                    ...(safeThumb ? { thumb: safeThumb } : {}),
+                    ...(entry.duration ? { duration: String(entry.duration).slice(0, 24) } : {}),
+                    ...(i === 0 && session.caption ? { text: session.caption } : {}),
+                    ...(i === 0 ? session.replyFields : {})
+                };
+                await persistMessageToChat(session.targetChatId, msgPayload, session.targetPartnerUid, segment.messageId);
+                session.cumulativeVideoBytes += compressedBlob.size;
+                segment.status = "sent";
+                segment.compressedBlob = null;
+            } else {
+                session.lastPct = 25;
+                setMediaUploadProgress(true, `${stepLabel} Uploading...`, 25);
+                const imgBlob = entry.compressedBlob || dataUrlToBlob(entry.compressed);
+                if (!segment.messageId) {
+                    segment.messageId = doc(collection(db, "chats", session.targetChatId, "messages")).id;
+                }
+                let imgUrl;
+                try {
+                    imgUrl = await uploadMediaBlobWithRetry(
+                        imgBlob,
+                        "images",
+                        entry.fileName,
+                        (pct) => {
+                            const mapped = 25 + Math.round(pct * 0.75);
+                            session.lastPct = mapped;
+                            setMediaUploadProgress(true, `${stepLabel} Uploading...`, mapped);
+                        },
+                        segment.messageId,
+                        "",
+                        segment
+                    );
+                } catch (upErr) {
+                    throw Object.assign(upErr instanceof Error ? upErr : new Error("Upload failed"), {
+                        failedIndex: i,
+                        stage: "upload"
+                    });
+                }
+                const msgPayload = {
+                    type: "image",
+                    mode: "data",
+                    image: imgUrl,
+                    fileName: String(entry.fileName || "image.jpg").slice(0, 180),
+                    fileSize: formatFileSize(entry.file?.size || imgBlob.size),
+                    ...(i === 0 && session.caption ? { text: session.caption } : {}),
+                    ...(i === 0 ? session.replyFields : {})
+                };
+                await persistMessageToChat(session.targetChatId, msgPayload, session.targetPartnerUid, segment.messageId);
+                segment.status = "sent";
+            }
+        }
+
+        // All items completed cleanly
+        pausedUploadSession = null;
+        revokeAttachmentUrls(session.attachment);
+        setMediaUploadProgress(false);
+    } catch (err) {
+        try {
+            handleFirestoreError(err, OperationType.CREATE, `chats/${session.targetChatId}/messages`);
+        } catch {
+            // Structured error already logged
+        }
+        if (err?.message === "STORAGE_CHUNK_LIMIT") {
+            pausedUploadSession = null;
+            revokeAttachmentUrls(session.attachment);
+            setMediaUploadProgress(false);
+            showToast("Video is over 35 MB without Cloud Storage. Trim shorter or enable Firebase Storage.");
+            return;
+        }
+
+        const failedIdx = Number.isInteger(err?.failedIndex)
+            ? err.failedIndex
+            : Math.max(0, queue.findIndex((it) => it.status !== "sent"));
+        const failedSegment = queue[failedIdx];
+        if (failedSegment) {
+            failedSegment.status = "failed";
+            failedSegment.needsServerSync = true;
+        }
+        pausedUploadSession = session;
+
+        const remainingItems = queue.filter((it) => it.status !== "sent").length;
+        const remainingChunks = failedSegment && failedSegment.totalChunks > 0
+            ? Math.max(0, failedSegment.totalChunks - failedSegment.uploadedChunks.size)
+            : 0;
+        const pauseLabel = err?.stage === "compression"
+            ? `Stopped on ${failedIdx + 1}/${total} (compression stalled) — Tap Resume`
+            : remainingChunks > 0
+                ? `Stopped on ${failedIdx + 1}/${total} (${remainingChunks} chunk${remainingChunks === 1 ? "" : "s"} left) — Tap Resume`
+                : `Stopped (${remainingItems} remaining) — Tap Resume`;
+
+        setMediaUploadProgress(true, pauseLabel, session.lastPct || 45, {
+            isError: true,
+            showResume: true,
+            resumeLabel: "Resume"
+        });
+        showToast("Upload paused. Tap Resume to retry remaining segments.");
+    } finally {
+        activeUploadRunning = false;
+    }
+}
+
+if (mediaUploadResumeBtn) {
+    mediaUploadResumeBtn.addEventListener("click", () => {
+        if (!pausedUploadSession || activeUploadRunning) return;
+        runVideoUploadSession(pausedUploadSession);
+    });
+}
+
+if (mediaUploadDismissBtn) {
+    mediaUploadDismissBtn.addEventListener("click", () => {
+        if (activeUploadRunning) return;
+        dismissPausedUploadSession();
+    });
+}
+
 if (sendAttachment) {
     sendAttachment.addEventListener("click", async (e) => {
         e.preventDefault();
@@ -2502,6 +3289,10 @@ if (sendAttachment) {
             blockMediaInSmsMode(e);
             closeAttachmentPreviewBox(false);
             return;
+        }
+
+        if (pausedUploadSession && !activeUploadRunning) {
+            dismissPausedUploadSession();
         }
 
         const currentPending = pendingAttachment;
@@ -2516,151 +3307,35 @@ if (sendAttachment) {
         if (cameraInput) cameraInput.value = "";
         cancelReply();
 
+        if (currentPending.type === "videoBatch" || currentPending.type === "video") {
+            const session = createUploadSessionFromPending(currentPending, caption, replyFields);
+            await runVideoUploadSession(session);
+            return;
+        }
+
         try {
-            if (currentPending.type === "videoBatch") {
-                const queue = currentPending.entries || [];
-                let cumulativeVideoBytes = 0;
-
-                // 1-ahead compression pipeline: start compressing video i+1 while video i uploads
-                const compressionJobs = new Map();
-                const startCompressionJob = (idx, reportProgress = false) => {
-                    if (idx < 0 || idx >= queue.length) return null;
-                    if (compressionJobs.has(idx)) return compressionJobs.get(idx);
-                    const item = queue[idx];
-                    if (item.kind !== "video") return null;
-                    const stepLabel = `Sending ${idx + 1}/${queue.length}...`;
-                    const job = compressVideoFile(
-                        item.file,
-                        item.meta,
-                        reportProgress
-                            ? (pct) => setMediaUploadProgress(true, `${stepLabel} Compressing (720p)`, Math.round(pct * 0.45))
-                            : undefined
-                    );
-                    compressionJobs.set(idx, job);
-                    return job;
-                };
-
-                for (let i = 0; i < queue.length; i += 1) {
-                    const entry = queue[i];
-                    const stepLabel = `Sending ${i + 1}/${queue.length}...`;
-
-                    if (entry.kind === "video") {
-                        setMediaUploadProgress(true, `${stepLabel} Preparing video`, 5);
-                        let compressedBlob;
-                        try {
-                            compressedBlob = await startCompressionJob(i, true);
-                        } catch (vidErr) {
-                            if (vidErr?.message === "VIDEO_TOO_LONG_TRIM") {
-                                showToast("Video too long, trim?");
-                                break;
-                            }
-                            throw vidErr;
-                        }
-
-                        if (compressedBlob.size > MAX_SINGLE_VIDEO_BYTES || cumulativeVideoBytes + compressedBlob.size > MAX_VIDEO_BATCH_TOTAL_BYTES) {
-                            showToast("Video too long, trim?");
-                            break;
-                        }
-                        cumulativeVideoBytes += compressedBlob.size;
-
-                        // Pre-compress next video in queue while current video uploads
-                        for (let nextIdx = i + 1; nextIdx < queue.length; nextIdx += 1) {
-                            if (queue[nextIdx].kind === "video") {
-                                startCompressionJob(nextIdx, false)?.catch(() => {});
-                                break;
-                            }
-                        }
-
-                        const videoUrl = await uploadMediaBlob(compressedBlob, "videos", entry.fileName, (pct) => {
-                            setMediaUploadProgress(true, stepLabel, 45 + Math.round(pct * 0.55));
-                        });
-
-                        const msgPayload = {
-                            type: "video",
-                            mode: "data",
-                            video: videoUrl,
-                            fileName: entry.fileName || "video.mp4",
-                            fileSize: formatFileSize(compressedBlob.size),
-                            ...(entry.thumb ? { thumb: entry.thumb } : {}),
-                            ...(entry.duration ? { duration: entry.duration } : {}),
-                            ...(i === 0 && caption ? { text: caption } : {}),
-                            ...(i === 0 ? replyFields : {})
-                        };
-                        await persistMessageToChat(chatId, msgPayload, partnerInfo.uid);
-                    } else {
-                        setMediaUploadProgress(true, stepLabel, 25);
-                        const imgBlob = entry.compressedBlob || dataUrlToBlob(entry.compressed);
-                        const imgUrl = await uploadMediaBlob(imgBlob, "images", entry.fileName, (pct) => {
-                            setMediaUploadProgress(true, stepLabel, 25 + Math.round(pct * 0.75));
-                        });
-                        const msgPayload = {
-                            type: "image",
-                            mode: "data",
-                            image: imgUrl,
-                            fileName: entry.fileName || "image.jpg",
-                            fileSize: formatFileSize(entry.file?.size || imgBlob.size),
-                            ...(i === 0 && caption ? { text: caption } : {}),
-                            ...(i === 0 ? replyFields : {})
-                        };
-                        await persistMessageToChat(chatId, msgPayload, partnerInfo.uid);
-                    }
-                }
-            } else if (currentPending.type === "video") {
-                setMediaUploadProgress(true, "Sending 1/1... Compressing (720p)", 8);
-                let compressedBlob;
-                try {
-                    compressedBlob = await compressVideoFile(currentPending.rawFile, currentPending.meta, (pct) => {
-                        setMediaUploadProgress(true, "Sending 1/1... Compressing (720p)", Math.round(pct * 0.45));
-                    });
-                } catch (vidErr) {
-                    if (vidErr?.message === "VIDEO_TOO_LONG_TRIM") {
-                        showToast("Video too long, trim?");
-                        return;
-                    }
-                    throw vidErr;
-                }
-
-                if (compressedBlob.size > MAX_SINGLE_VIDEO_BYTES) {
-                    showToast("Video too long, trim?");
-                    return;
-                }
-
-                const videoUrl = await uploadMediaBlob(compressedBlob, "videos", currentPending.fileName, (pct) => {
-                    setMediaUploadProgress(true, "Sending 1/1...", 45 + Math.round(pct * 0.55));
-                });
-
-                const payload = {
-                    type: "video",
-                    mode: "data",
-                    video: videoUrl,
-                    fileName: currentPending.fileName || "video.mp4",
-                    fileSize: formatFileSize(compressedBlob.size),
-                    ...(currentPending.thumb ? { thumb: currentPending.thumb } : {}),
-                    ...(currentPending.duration ? { duration: currentPending.duration } : {}),
-                    ...(caption ? { text: caption } : {}),
-                    ...replyFields
-                };
-                await persistMessageToChat(chatId, payload, partnerInfo.uid);
-            } else if (currentPending.type === "mediaGroup") {
+            if (currentPending.type === "mediaGroup") {
                 const entries = (currentPending.entries || []).slice(0, 12);
                 const blobs = entries.map((entry) => entry.compressedBlob || dataUrlToBlob(entry.compressed));
                 const totalBytes = Math.max(1, blobs.reduce((sum, b) => sum + b.size, 0));
                 const uploadedBytes = new Array(entries.length).fill(0);
                 setMediaUploadProgress(true, `Sending ${entries.length} photos...`, 8);
 
+                const msgRef = doc(collection(db, "chats", chatId, "messages"));
                 const uploadedItems = await Promise.all(
                     entries.map(async (entry, idx) => {
                         const imgBlob = blobs[idx];
-                        const url = await uploadMediaBlob(imgBlob, "images", entry.fileName, (_pct, bytesTransferred) => {
+                        const resumeState = { uploadedChunks: new Set(), totalChunks: 0, needsServerSync: false };
+                        const url = await uploadMediaBlobWithRetry(imgBlob, "images", entry.fileName, (_pct, bytesTransferred) => {
                             uploadedBytes[idx] = Number(bytesTransferred || 0);
                             const sumLoaded = uploadedBytes.reduce((a, b) => a + b, 0);
                             const overallPct = Math.max(8, Math.min(99, Math.round((sumLoaded / totalBytes) * 100)));
                             setMediaUploadProgress(true, `Sending ${entries.length} photos...`, overallPct);
-                        });
+                        }, msgRef.id, `p${idx}_`, resumeState);
                         return {
                             kind: "image",
                             url,
-                            fileName: entry.fileName
+                            fileName: String(entry.fileName || "image.jpg").slice(0, 180)
                         };
                     })
                 );
@@ -2674,45 +3349,49 @@ if (sendAttachment) {
                     ...(caption ? { text: caption } : {}),
                     ...replyFields
                 };
-                await persistMessageToChat(chatId, payload, partnerInfo.uid);
+                await persistMessageToChat(chatId, payload, partnerInfo.uid, msgRef.id);
             } else if (currentPending.type === "image") {
                 setMediaUploadProgress(true, "Sending image...", 20);
                 const imgBlob = currentPending.imageBlob || dataUrlToBlob(currentPending.image);
+                const msgRef = doc(collection(db, "chats", chatId, "messages"));
+                const resumeState = { uploadedChunks: new Set(), totalChunks: 0, needsServerSync: false };
                 const imageUrl = imgBlob.size > 480 * 1024
-                    ? await uploadMediaBlob(imgBlob, "images", currentPending.fileName, (pct) => {
+                    ? await uploadMediaBlobWithRetry(imgBlob, "images", currentPending.fileName, (pct) => {
                         setMediaUploadProgress(true, "Sending image...", 20 + Math.round(pct * 0.8));
-                    })
+                    }, msgRef.id, "", resumeState)
                     : await readFileAsDataUrl(imgBlob);
 
                 const payload = {
                     type: isViewOnce ? "viewOnce" : "image",
                     mode: "data",
                     image: imageUrl,
-                    fileName: currentPending.fileName || "image.jpg",
+                    fileName: String(currentPending.fileName || "image.jpg").slice(0, 180),
                     fileSize: currentPending.fileSize || "",
                     ...(isViewOnce ? { opened: false } : {}),
                     ...(caption ? { text: caption } : {}),
                     ...replyFields
                 };
-                await persistMessageToChat(chatId, payload, partnerInfo.uid);
+                await persistMessageToChat(chatId, payload, partnerInfo.uid, msgRef.id);
             } else {
                 setMediaUploadProgress(true, "Sending file...", 20);
+                const msgRef = doc(collection(db, "chats", chatId, "messages"));
+                const resumeState = { uploadedChunks: new Set(), totalChunks: 0, needsServerSync: false };
                 const fileDataUrl = currentPending.fileData
                     ? currentPending.fileData
-                    : await uploadMediaBlob(currentPending.rawFile, "files", currentPending.fileName, (pct) => {
+                    : await uploadMediaBlobWithRetry(currentPending.rawFile, "files", currentPending.fileName, (pct) => {
                         setMediaUploadProgress(true, "Sending file...", 20 + Math.round(pct * 0.8));
-                    });
+                    }, msgRef.id, "", resumeState);
 
                 const payload = {
                     type: isViewOnce ? "viewOnce" : "file",
                     mode: "data",
                     fileData: fileDataUrl,
-                    fileName: currentPending.fileName || "file",
+                    fileName: String(currentPending.fileName || "file").slice(0, 180),
                     fileSize: currentPending.fileSize || "",
                     ...(isViewOnce ? { opened: false } : {}),
                     ...replyFields
                 };
-                await persistMessageToChat(chatId, payload, partnerInfo.uid);
+                await persistMessageToChat(chatId, payload, partnerInfo.uid, msgRef.id);
             }
         } catch (err) {
             try {
@@ -2722,6 +3401,8 @@ if (sendAttachment) {
             }
             if (err?.message === "VIDEO_TOO_LONG_TRIM") {
                 showToast("Video too long, trim?");
+            } else if (err?.message === "STORAGE_CHUNK_LIMIT") {
+                showToast("Video is over 35 MB without Cloud Storage. Trim shorter or enable Firebase Storage.");
             } else {
                 showToast("Failed to send attachment. Check connection and retry.");
             }
@@ -2783,9 +3464,11 @@ function openMediaGroupViewer(index, startIndex = 0) {
 
     const renderCurrent = () => {
         const item = items[currentIdx];
+        const isChunked = isChunkedMediaUrl(item.url);
+        const directUrl = isChunked ? (resolvedChunkMediaCache.get(item.url) || "") : item.url;
         const mediaMarkup = item.kind === "video"
-            ? `<video src="${escapeHTML(item.url)}" poster="${escapeHTML(item.thumb || "")}" controls autoplay playsinline class="imageViewerImage"></video>`
-            : `<img src="${escapeHTML(item.url)}" class="imageViewerImage" alt="Shared media">`;
+            ? `<video src="${escapeHTML(directUrl)}" poster="${escapeHTML(item.thumb || "")}" controls autoplay playsinline class="imageViewerImage"></video>`
+            : `<img src="${escapeHTML(directUrl)}" class="imageViewerImage" alt="Shared media">`;
         const navMarkup = items.length > 1
             ? `<button class="imageViewerNavBtn prev" type="button" aria-label="Previous">‹</button><button class="imageViewerNavBtn next" type="button" aria-label="Next">›</button>`
             : "";
@@ -2794,7 +3477,7 @@ function openMediaGroupViewer(index, startIndex = 0) {
             <div class="imageViewerTop">
                 <span class="imageViewerCounter">${items.length > 1 ? `${currentIdx + 1} / ${items.length}` : ""}</span>
                 <div class="imageViewerTopActions">
-                    <a class="imageViewerDownload" href="${escapeHTML(item.url)}" download="${escapeHTML(item.fileName || "aizerchat-media")}" aria-label="Download" title="Download">⬇</a>
+                    <a class="imageViewerDownload" href="${escapeHTML(directUrl || "#")}" download="${escapeHTML(item.fileName || "aizerchat-media")}" aria-label="Download" title="Download">⬇</a>
                     <button class="imageViewerClose" type="button" aria-label="Close">✕</button>
                 </div>
             </div>
@@ -2808,6 +3491,22 @@ function openMediaGroupViewer(index, startIndex = 0) {
                 <button class="ivBtn" data-act="forward" type="button"><span>↗️</span><b>Forward</b></button>
             </div>
         `;
+
+        if (isChunked && !directUrl) {
+            const targetIdx = currentIdx;
+            resolveChunkedMediaUrl(item.url).then((resolved) => {
+                if (!resolved || !document.body.contains(viewer) || currentIdx !== targetIdx) return;
+                const mediaEl = viewer.querySelector(".imageViewerImage");
+                if (mediaEl) {
+                    mediaEl.src = resolved;
+                    if (item.kind === "video" && typeof mediaEl.play === "function") {
+                        mediaEl.play().catch(() => {});
+                    }
+                }
+                const dlEl = viewer.querySelector(".imageViewerDownload");
+                if (dlEl) dlEl.href = resolved;
+            }).catch(() => {});
+        }
 
         viewer.querySelector(".imageViewerClose").onclick = close;
         const prevBtn = viewer.querySelector(".imageViewerNavBtn.prev");

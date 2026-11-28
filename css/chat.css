@@ -3630,12 +3630,74 @@ body.light-mode .message.received .replyInside {
     text-overflow:ellipsis;
 }
 
+.mediaUploadProgressActions{
+    display:flex;
+    align-items:center;
+    gap:8px;
+    flex-shrink:0;
+}
+
 .mediaUploadProgressPct{
     font-size:11.5px;
     font-weight:700;
     color:#58A6FF;
     font-variant-numeric:tabular-nums;
     flex-shrink:0;
+}
+
+.mediaUploadResumeBtn{
+    border:none;
+    border-radius:8px;
+    padding:4px 10px;
+    font-size:11.5px;
+    font-weight:700;
+    color:#FFFFFF;
+    background:#2A7FFF;
+    cursor:pointer;
+    transition:transform .12s ease, opacity .15s ease;
+}
+
+.mediaUploadResumeBtn:active{
+    transform:scale(.96);
+}
+
+.mediaUploadResumeBtn[hidden]{
+    display:none;
+}
+
+body.textMode .mediaUploadResumeBtn{
+    background:#25D366;
+}
+
+.mediaUploadDismissBtn{
+    border:none;
+    width:22px;
+    height:22px;
+    border-radius:50%;
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    font-size:11px;
+    font-weight:700;
+    color:#CBD5E1;
+    background:rgba(255,255,255,.12);
+    cursor:pointer;
+}
+
+.mediaUploadDismissBtn[hidden]{
+    display:none;
+}
+
+.mediaUploadProgressBar.is-error{
+    border-top-color:rgba(245, 158, 11, .45);
+}
+
+.mediaUploadProgressBar.is-error .mediaUploadProgressPct{
+    color:#FBBF24;
+}
+
+.mediaUploadProgressBar.is-error .mediaUploadProgressFill{
+    background:#F59E0B;
 }
 
 .mediaUploadProgressTrack{
@@ -3665,6 +3727,11 @@ body.light-mode .mediaUploadProgressBar{
 
 body.light-mode .mediaUploadProgressText{
     color:#111B21;
+}
+
+body.light-mode .mediaUploadDismissBtn{
+    color:#475569;
+    background:#E2E8F0;
 }
 
 body.light-mode .mediaUploadProgressTrack{
