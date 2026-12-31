@@ -6,6 +6,18 @@
 // =========================================================
 
 import {
+    getNextVoiceSpeed,
+    formatSpeedLabel,
+    getStoredVoiceSpeed,
+    setStoredVoiceSpeed,
+    formatVoiceTime,
+    getOfflineQueueKey,
+    loadOfflineQueue,
+    upsertOfflineQueueItem,
+    removeOfflineQueueItem
+} from "./aizer-chat-shared.js";
+
+import {
     db,
     collection,
     doc,
@@ -133,6 +145,20 @@ const networkStatusText = document.getElementById("networkStatusText");
 const typingIndicatorEl = document.getElementById("typingIndicator");
 const typingTextEl = document.getElementById("typingText");
 
+const messageBarEl = document.getElementById("messageBar");
+const voiceRecordingBarEl = document.getElementById("voiceRecordingBar");
+const voiceRecTimerEl = document.getElementById("voiceRecTimer");
+const voiceRecWaveformEl = document.getElementById("voiceRecWaveform");
+const voiceDiscardBtn = document.getElementById("voiceDiscardBtn");
+const voicePauseResumeBtn = document.getElementById("voicePauseResumeBtn");
+const voiceSendBtn = document.getElementById("voiceSendBtn");
+const voiceRecPreviewRowEl = document.getElementById("voiceRecPreviewRow");
+const voiceRecPreviewBtn = document.getElementById("voiceRecPreviewBtn");
+const voiceRecPreviewTrackEl = document.getElementById("voiceRecPreviewTrack");
+const voiceRecPreviewFillEl = document.getElementById("voiceRecPreviewFill");
+const voiceRecPreviewDotEl = document.getElementById("voiceRecPreviewDot");
+const voiceRecPreviewTimeEl = document.getElementById("voiceRecPreviewTime");
+
 const messageInfoModal = document.getElementById("messageInfoModal");
 const closeMessageInfoModal = document.getElementById("closeMessageInfoModal");
 const messageInfoPreview = document.getElementById("messageInfoPreview");
@@ -168,9 +194,24 @@ let selectedMessages = new Set();
 let voiceRecorder = null;
 let voiceAudioChunks = [];
 let voiceRecording = false;
+let voiceRecPaused = false;
+let voiceRecDiscardRequested = false;
 let voiceRecordingStart = 0;
+let voiceRecAccumMs = 0;
 let voiceRecordingTimer = null;
+let voiceRecStream = null;
+let voiceRecSourceNode = null;
+let voiceRecAnalyser = null;
+let voiceRecTimeData = null;
+let voiceRecRafId = 0;
+let voiceRecLastSampleMs = 0;
+let voiceRecBars = [];
+const VOICE_REC_BAR_COUNT = 42;
 let currentVoiceAudio = null;
+let voicePlaybackRate = getStoredVoiceSpeed();
+let voiceRecPreviewAudio = null;
+let voiceRecPreviewUrl = "";
+let voiceRecPreviewRaf = 0;
 
 let searchMatches = [];
 let searchPosition = 0;
@@ -943,12 +984,18 @@ function loadMessages(options = {}) {
         }
 
         if (msg.type === "audio") {
-            const restingHeights = [10, 18, 13, 24, 19, 12, 22, 26, 15, 20, 14, 23, 17, 11];
+            const restingHeights = [8, 16, 11, 22, 17, 10, 20, 24, 13, 18, 12, 21, 15, 9, 17, 11, 19, 12];
+            const isPendingAudio = Boolean(msg._pending && !msg._failed);
             const isActiveThis = currentVoiceAudio && currentVoiceAudio.datasetSrc === msg.audio;
             const savedPct = isActiveThis && Number.isFinite(currentVoiceAudio.duration) && currentVoiceAudio.duration > 0
                 ? Math.min(100, Math.max(0, (currentVoiceAudio.currentTime / currentVoiceAudio.duration) * 100))
                 : 0;
             const isPlayingThis = isActiveThis && !currentVoiceAudio.paused;
+            const mine = isSentByMe(msg);
+            const senderAvatar = mine
+                ? (currentUser?.photo || `https://ui-avatars.com/api/?name=${encodeURIComponent(currentUser?.name || "Me")}&background=0A84FF&color=fff`)
+                : (partnerInfo.photo || ADMIN_PHOTO);
+            const micBadgeSvg = `<svg width="9" height="9" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zm5-3a1 1 0 1 0-2 0 3 3 0 0 1-6 0 1 1 0 1 0-2 0 5 5 0 0 0 4 4.9V19H9a1 1 0 1 0 0 2h6a1 1 0 1 0 0-2h-2v-3.1A5 5 0 0 0 17 11z"/></svg>`;
             const waveBarsHtml = restingHeights
                 .map((h, i) => {
                     const barStart = (i / restingHeights.length) * 100;
@@ -961,27 +1008,102 @@ function loadMessages(options = {}) {
                     return `<span class="${cls}" style="height:${h}px" data-base-height="${h}"></span>`;
                 })
                 .join("");
-            const displayDuration = isActiveThis && currentVoiceAudio.currentTime > 0
-                ? `${formatVoiceSeconds(currentVoiceAudio.currentTime)}`
-                : (msg.duration || "0:00");
+            const displayFooterLeft = isPendingAudio
+                ? (msg.fileSize || msg.duration || "0:00")
+                : (isActiveThis && currentVoiceAudio.currentTime > 0
+                    ? `${formatVoiceSeconds(currentVoiceAudio.currentTime)}`
+                    : (msg.duration || "0:00"));
+            const actionBtnHtml = isPendingAudio
+                ? `<button class="voiceCancelBtn" type="button" data-cancel-voice-id="${escapeHTML(msg.id || "")}" aria-label="Cancel voice note upload" title="Cancel sending">✕</button>`
+                : `<button class="voicePlayBtn" type="button" aria-label="${isPlayingThis ? "Pause voice note" : "Play voice note"}">${isPlayingThis ? "⏸" : "▶"}</button>`;
+            const trackHtml = isPendingAudio
+                ? `<div class="voiceWaveWrap voicePendingWrap" title="Not sent yet — waiting for internet connection">
+                        <div class="voicePendingTrack">
+                            <div class="voicePendingTrackFill" style="width:0%"></div>
+                            <span class="voiceScrubDot" style="left:0%"></span>
+                        </div>
+                   </div>`
+                : `<div class="voiceWaveWrap">
+                        <div class="voiceWave ${isPlayingThis ? "is-playing" : ""}" role="slider" aria-label="Seek voice note" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(savedPct)}" tabindex="0">${waveBarsHtml}</div>
+                        <span class="voiceScrubDot" style="left:${savedPct}%"></span>
+                   </div>`;
+            const speedBtnHtml = isPendingAudio
+                ? ""
+                : `<button class="voiceSpeedBtn" type="button" aria-label="Playback speed ${escapeHTML(formatSpeedLabel(voicePlaybackRate))}" title="Change playback speed">${escapeHTML(formatSpeedLabel(voicePlaybackRate))}</button>`;
             wrapper.innerHTML = `
                 ${forwarded}
                 ${replyInside}
-                <div class="voiceMessage">
-                    <button class="voicePlayBtn" type="button" aria-label="${isPlayingThis ? "Pause voice note" : "Play voice note"}">${isPlayingThis ? "⏸" : "▶"}</button>
-                    <div class="voiceWave ${isPlayingThis ? "is-playing" : ""}" role="slider" aria-label="Seek voice note" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(savedPct)}" tabindex="0">${waveBarsHtml}</div>
-                    <span class="voiceDuration" data-total-duration="${escapeHTML(msg.duration || "0:00")}">${escapeHTML(displayDuration)}</span>
+                <div class="voiceMessage${isPendingAudio ? " is-pending" : ""}" data-msg-id="${escapeHTML(msg.id || "")}">
+                    <div class="voiceAvatarWrap">
+                        <img class="voiceAvatarImg" src="${escapeHTML(senderAvatar)}" alt="" draggable="false">
+                        <span class="voiceMicBadge" aria-hidden="true">${micBadgeSvg}</span>
+                    </div>
+                    ${actionBtnHtml}
+                    <div class="voiceBodyCol">
+                        ${trackHtml}
+                        <div class="voiceFooterRow">
+                            <span class="voiceFooterLeft">
+                                <span class="voiceDuration" data-total-duration="${escapeHTML(msg.duration || "0:00")}">${escapeHTML(displayFooterLeft)}</span>
+                                ${speedBtnHtml}
+                            </span>
+                            ${createMessageMeta(msg, true)}
+                        </div>
+                    </div>
                 </div>
                 ${createReactionDisplay(msg)}
-                ${createMessageMeta(msg)}
             `;
+            const cancelBtn = wrapper.querySelector(".voiceCancelBtn");
+            if (cancelBtn) {
+                cancelBtn.addEventListener("click", (e) => {
+                    e.stopPropagation();
+                    const idToCancel = cancelBtn.dataset.cancelVoiceId || "";
+                    if (!idToCancel) return;
+                    const t = pendingWriteTimers.get(idToCancel);
+                    if (t) {
+                        clearTimeout(t);
+                        pendingWriteTimers.delete(idToCancel);
+                    }
+                    pendingOptimisticMessages.delete(idToCancel);
+                    failedOptimisticMessages.delete(idToCancel);
+                    removeOfflineQueueItem(getOfflineQueueKey(currentUser?.uid, chatId), idToCancel);
+                    chatHistory = chatHistory.filter((m) => m.id !== idToCancel);
+                    loadMessages({ autoScroll: false });
+                    updateNetworkStatusBanner();
+                    showToast("Voice note canceled.");
+                });
+            }
+            const pendingClock = wrapper.querySelector(".messageTicks.pending");
+            if (pendingClock) {
+                pendingClock.addEventListener("click", (e) => {
+                    e.stopPropagation();
+                    showToast(!navigator.onLine
+                        ? "Not sent yet — no internet connection."
+                        : "Waiting for network — voice note has not been sent yet.");
+                });
+            }
             const voiceButton = wrapper.querySelector(".voicePlayBtn");
             const waveEl = wrapper.querySelector(".voiceWave");
             const durationEl = wrapper.querySelector(".voiceDuration");
+            const speedBtn = wrapper.querySelector(".voiceSpeedBtn");
+            if (speedBtn) {
+                speedBtn.addEventListener("click", (e) => {
+                    e.stopPropagation();
+                    voicePlaybackRate = setStoredVoiceSpeed(getNextVoiceSpeed(voicePlaybackRate));
+                    const label = formatSpeedLabel(voicePlaybackRate);
+                    document.querySelectorAll(".voiceSpeedBtn").forEach((b) => {
+                        b.textContent = label;
+                        b.setAttribute("aria-label", `Playback speed ${label}`);
+                    });
+                    if (currentVoiceAudio) {
+                        currentVoiceAudio.playbackRate = voicePlaybackRate;
+                    }
+                    showToast(`Voice speed: ${label}`);
+                });
+            }
             if (voiceButton) {
                 voiceButton.addEventListener("click", (e) => {
                     e.stopPropagation();
-                    playVoiceMessage(msg.audio, voiceButton, waveEl, durationEl);
+                    playVoiceMessage(msg.audio, voiceButton, waveEl, durationEl, msg.id || "");
                 });
             }
             if (waveEl) {
@@ -1153,6 +1275,23 @@ async function persistMessageToChat(targetChatId, payload, recipientUid, preAllo
         updateNetworkStatusBanner();
     }
 
+    const queueKey = getOfflineQueueKey(currentUser?.uid, targetChatId);
+    const shouldQueuePersist = (() => {
+        const type = docPayload.type || "text";
+        if (type === "text") return true;
+        if (type === "audio" && typeof docPayload.audio === "string" && docPayload.audio.length <= 1200000) return true;
+        return false;
+    })();
+    if (shouldQueuePersist) {
+        upsertOfflineQueueItem(queueKey, {
+            id: msgRef.id,
+            targetChatId,
+            recipientUid: recipientUid || "",
+            payload: { ...payload, mode: resolvedMode, time: docPayload.time, date: docPayload.date },
+            createdAtMs: now
+        });
+    }
+
     try {
         await Promise.all([
             setDoc(msgRef, docPayload),
@@ -1164,6 +1303,7 @@ async function persistMessageToChat(targetChatId, payload, recipientUid, preAllo
             pendingWriteTimers.delete(msgRef.id);
         }
         failedOptimisticMessages.delete(msgRef.id);
+        removeOfflineQueueItem(queueKey, msgRef.id);
         updateNetworkStatusBanner();
     } catch (err) {
         const t = pendingWriteTimers.get(msgRef.id);
@@ -1179,7 +1319,7 @@ async function persistMessageToChat(targetChatId, payload, recipientUid, preAllo
             );
             loadMessages({ autoScroll: false });
             updateNetworkStatusBanner();
-            showToast(!navigator.onLine ? "No internet — message saved as unsent." : "Poor network — message not sent yet. Tap Retry.");
+            showToast(!navigator.onLine ? "No internet — message saved for resend." : "Poor network — message not sent yet. Tap Retry.");
         }
         throw err;
     }
@@ -4149,6 +4289,225 @@ async function openViewOnce(index) {
 // =========================================================
 // VOICE RECORDING & PLAYBACK (DATA MODE)
 // =========================================================
+function setVoiceRecordingBarVisible(visible) {
+    if (voiceRecordingBarEl) voiceRecordingBarEl.hidden = !visible;
+    if (messageBarEl) messageBarEl.style.display = visible ? "none" : "";
+}
+
+function getVoiceRecordingElapsedMs() {
+    if (!voiceRecording) return 0;
+    if (voiceRecPaused) return voiceRecAccumMs;
+    return voiceRecAccumMs + Math.max(0, Date.now() - voiceRecordingStart);
+}
+
+function updateVoiceRecordingTimerUI() {
+    if (!voiceRecTimerEl) return;
+    const sec = Math.floor(getVoiceRecordingElapsedMs() / 1000);
+    voiceRecTimerEl.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+}
+
+function syncVoicePauseBtnUI() {
+    if (!voicePauseResumeBtn) return;
+    voicePauseResumeBtn.classList.toggle("is-paused", voiceRecPaused);
+    voicePauseResumeBtn.setAttribute("aria-label", voiceRecPaused ? "Resume recording" : "Pause recording");
+    voicePauseResumeBtn.title = voiceRecPaused ? "Resume recording" : "Pause recording";
+    voicePauseResumeBtn.innerHTML = voiceRecPaused
+        ? `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v5a3 3 0 0 0 3 3zm5-3a1 1 0 1 0-2 0 3 3 0 0 1-6 0 1 1 0 1 0-2 0 5 5 0 0 0 4 4.9V19H9a1 1 0 1 0 0 2h6a1 1 0 1 0 0-2h-2v-3.1A5 5 0 0 0 17 11z"/></svg>`
+        : `<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1.5"/><rect x="14" y="4" width="4" height="16" rx="1.5"/></svg>`;
+    if (voiceRecWaveformEl) {
+        voiceRecWaveformEl.classList.toggle("is-paused", voiceRecPaused);
+    }
+}
+
+function renderVoiceRecWaveformBars() {
+    if (!voiceRecWaveformEl) return;
+    if (voiceRecWaveformEl.childElementCount !== VOICE_REC_BAR_COUNT) {
+        voiceRecWaveformEl.innerHTML = Array.from({ length: VOICE_REC_BAR_COUNT })
+            .map(() => `<span style="height:4px"></span>`)
+            .join("");
+    }
+    const spans = voiceRecWaveformEl.querySelectorAll("span");
+    for (let i = 0; i < spans.length; i += 1) {
+        const h = voiceRecBars[i] ?? 4;
+        spans[i].style.height = `${h}px`;
+    }
+}
+
+function stopVoiceRecAnalyser() {
+    if (voiceRecRafId) {
+        cancelAnimationFrame(voiceRecRafId);
+        voiceRecRafId = 0;
+    }
+    try {
+        voiceRecSourceNode?.disconnect();
+        voiceRecAnalyser?.disconnect();
+    } catch {
+        // Ignore audio graph cleanup errors
+    }
+    voiceRecSourceNode = null;
+    voiceRecAnalyser = null;
+    voiceRecTimeData = null;
+}
+
+function startVoiceRecAnalyser(stream) {
+    stopVoiceRecAnalyser();
+    voiceRecBars = Array.from({ length: VOICE_REC_BAR_COUNT }, () => 4);
+    voiceRecLastSampleMs = 0;
+    renderVoiceRecWaveformBars();
+
+    const audioCtx = unlockCompressionAudioContext();
+    if (!audioCtx) return;
+    try {
+        if (audioCtx.state === "suspended") {
+            audioCtx.resume().catch(() => {});
+        }
+        voiceRecSourceNode = audioCtx.createMediaStreamSource(stream);
+        voiceRecAnalyser = audioCtx.createAnalyser();
+        voiceRecAnalyser.fftSize = 256;
+        voiceRecTimeData = new Uint8Array(voiceRecAnalyser.fftSize);
+        voiceRecSourceNode.connect(voiceRecAnalyser);
+    } catch {
+        stopVoiceRecAnalyser();
+        return;
+    }
+
+    const tickRecWave = (ts) => {
+        if (!voiceRecording) {
+            voiceRecRafId = 0;
+            return;
+        }
+        if (!voiceRecPaused && voiceRecAnalyser && voiceRecTimeData && ts - voiceRecLastSampleMs >= 75) {
+            voiceRecLastSampleMs = ts;
+            voiceRecAnalyser.getByteTimeDomainData(voiceRecTimeData);
+            let sumSq = 0;
+            for (let i = 0; i < voiceRecTimeData.length; i += 1) {
+                const v = (voiceRecTimeData[i] - 128) / 128;
+                sumSq += v * v;
+            }
+            const rms = Math.sqrt(sumSq / voiceRecTimeData.length);
+            const scaled = Math.min(1, rms * 4.4);
+            const barH = Math.max(4, Math.min(30, Math.round(4 + scaled * 26)));
+            voiceRecBars.push(barH);
+            if (voiceRecBars.length > VOICE_REC_BAR_COUNT) {
+                voiceRecBars.shift();
+            }
+            renderVoiceRecWaveformBars();
+        }
+        voiceRecRafId = requestAnimationFrame(tickRecWave);
+    };
+    voiceRecRafId = requestAnimationFrame(tickRecWave);
+}
+
+function clearVoiceRecPreview() {
+    if (voiceRecPreviewRaf) {
+        cancelAnimationFrame(voiceRecPreviewRaf);
+        voiceRecPreviewRaf = 0;
+    }
+    if (voiceRecPreviewAudio) {
+        try {
+            voiceRecPreviewAudio.pause();
+            voiceRecPreviewAudio.src = "";
+        } catch {
+            // Ignore cleanup error
+        }
+        voiceRecPreviewAudio = null;
+    }
+    if (voiceRecPreviewUrl) {
+        try {
+            URL.revokeObjectURL(voiceRecPreviewUrl);
+        } catch {
+            // Ignore revoke error
+        }
+        voiceRecPreviewUrl = "";
+    }
+    if (voiceRecPreviewRowEl) voiceRecPreviewRowEl.hidden = true;
+    if (voiceRecPreviewBtn) {
+        voiceRecPreviewBtn.textContent = "▶";
+        voiceRecPreviewBtn.setAttribute("aria-label", "Preview recording");
+    }
+    if (voiceRecPreviewFillEl) voiceRecPreviewFillEl.style.width = "0%";
+    if (voiceRecPreviewDotEl) voiceRecPreviewDotEl.style.left = "0%";
+    if (voiceRecPreviewTrackEl) voiceRecPreviewTrackEl.setAttribute("aria-valuenow", "0");
+    if (voiceRecPreviewTimeEl) voiceRecPreviewTimeEl.textContent = "0:00";
+}
+
+function showVoiceRecPreview() {
+    clearVoiceRecPreview();
+    if (!voiceRecPreviewRowEl || !voiceAudioChunks.length) return;
+    const mimeType = voiceRecorder?.mimeType || "audio/webm";
+    const previewBlob = new Blob(voiceAudioChunks, { type: mimeType });
+    if (!previewBlob.size) return;
+    voiceRecPreviewUrl = URL.createObjectURL(previewBlob);
+    voiceRecPreviewAudio = new Audio(voiceRecPreviewUrl);
+    voiceRecPreviewAudio.playbackRate = voicePlaybackRate;
+    const fallbackSec = Math.max(0, Math.floor(voiceRecAccumMs / 1000));
+    if (voiceRecPreviewTimeEl) {
+        voiceRecPreviewTimeEl.textContent = formatVoiceTime(fallbackSec);
+    }
+    voiceRecPreviewAudio.onended = () => {
+        if (voiceRecPreviewRaf) {
+            cancelAnimationFrame(voiceRecPreviewRaf);
+            voiceRecPreviewRaf = 0;
+        }
+        if (voiceRecPreviewBtn) {
+            voiceRecPreviewBtn.textContent = "▶";
+            voiceRecPreviewBtn.setAttribute("aria-label", "Preview recording");
+        }
+        if (voiceRecPreviewFillEl) voiceRecPreviewFillEl.style.width = "0%";
+        if (voiceRecPreviewDotEl) voiceRecPreviewDotEl.style.left = "0%";
+        if (voiceRecPreviewTrackEl) voiceRecPreviewTrackEl.setAttribute("aria-valuenow", "0");
+        if (voiceRecPreviewTimeEl) voiceRecPreviewTimeEl.textContent = formatVoiceTime(fallbackSec);
+    };
+    voiceRecPreviewRowEl.hidden = false;
+}
+
+function tickVoiceRecPreview() {
+    if (!voiceRecPreviewAudio || voiceRecPreviewAudio.paused || voiceRecPreviewAudio.ended) {
+        voiceRecPreviewRaf = 0;
+        return;
+    }
+    const dur = Number.isFinite(voiceRecPreviewAudio.duration) && voiceRecPreviewAudio.duration > 0
+        ? voiceRecPreviewAudio.duration
+        : Math.max(1, voiceRecAccumMs / 1000);
+    const pct = Math.min(100, Math.max(0, (voiceRecPreviewAudio.currentTime / dur) * 100));
+    if (voiceRecPreviewFillEl) voiceRecPreviewFillEl.style.width = `${pct}%`;
+    if (voiceRecPreviewDotEl) voiceRecPreviewDotEl.style.left = `${pct}%`;
+    if (voiceRecPreviewTrackEl) voiceRecPreviewTrackEl.setAttribute("aria-valuenow", String(Math.round(pct)));
+    if (voiceRecPreviewTimeEl) voiceRecPreviewTimeEl.textContent = formatVoiceTime(voiceRecPreviewAudio.currentTime);
+    voiceRecPreviewRaf = requestAnimationFrame(tickVoiceRecPreview);
+}
+
+function toggleVoiceRecPause() {
+    if (!voiceRecorder || !voiceRecording) return;
+    try {
+        if (!voiceRecPaused && voiceRecorder.state === "recording") {
+            voiceRecAccumMs += Math.max(0, Date.now() - voiceRecordingStart);
+            voiceRecPaused = true;
+            try { voiceRecorder.requestData?.(); } catch {}
+            voiceRecorder.pause();
+            window.setTimeout(() => {
+                if (voiceRecording && voiceRecPaused) showVoiceRecPreview();
+            }, 80);
+        } else if (voiceRecPaused && voiceRecorder.state === "paused") {
+            clearVoiceRecPreview();
+            voiceRecordingStart = Date.now();
+            voiceRecPaused = false;
+            voiceRecorder.resume();
+        }
+        syncVoicePauseBtnUI();
+        updateVoiceRecordingTimerUI();
+    } catch {
+        // Browser may not support MediaRecorder pause/resume
+    }
+}
+
+function discardVoiceRecording() {
+    if (!voiceRecording && !voiceRecorder) return;
+    clearVoiceRecPreview();
+    voiceRecDiscardRequested = true;
+    stopVoiceRecording();
+}
+
 async function toggleVoiceRecording() {
     if (isTextMode()) {
         blockMediaInSmsMode();
@@ -4165,6 +4524,7 @@ async function toggleVoiceRecording() {
 
     try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        voiceRecStream = stream;
         const supportedMimes = [
             "audio/webm;codecs=opus",
             "audio/webm",
@@ -4184,23 +4544,42 @@ async function toggleVoiceRecording() {
         voiceRecorder = options ? new MediaRecorder(stream, options) : new MediaRecorder(stream);
         voiceAudioChunks = [];
         voiceRecording = true;
+        voiceRecPaused = false;
+        voiceRecDiscardRequested = false;
+        voiceRecAccumMs = 0;
         voiceRecordingStart = Date.now();
+
+        setVoiceRecordingBarVisible(true);
+        syncVoicePauseBtnUI();
+        updateVoiceRecordingTimerUI();
+        startVoiceRecAnalyser(stream);
 
         voiceRecorder.ondataavailable = (e) => {
             if (e.data && e.data.size > 0) voiceAudioChunks.push(e.data);
         };
 
         voiceRecorder.onstop = async () => {
-            const elapsed = Math.max(1, Math.round((Date.now() - voiceRecordingStart) / 1000));
+            stopVoiceRecAnalyser();
+            const totalMs = voiceRecPaused
+                ? voiceRecAccumMs
+                : voiceRecAccumMs + Math.max(0, Date.now() - voiceRecordingStart);
+            const elapsed = Math.max(1, Math.round(totalMs / 1000));
             const duration = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, "0")}`;
             const mimeType = voiceRecorder?.mimeType || chosenMime || "audio/webm";
+            const wasDiscarded = voiceRecDiscardRequested;
             const blob = new Blob(voiceAudioChunks, { type: mimeType });
 
-            stream.getTracks().forEach((t) => t.stop());
+            (voiceRecStream || stream).getTracks().forEach((t) => t.stop());
+            voiceRecStream = null;
             voiceRecorder = null;
             voiceAudioChunks = [];
+            voiceRecPaused = false;
+            voiceRecDiscardRequested = false;
+            voiceRecAccumMs = 0;
+            clearVoiceRecPreview();
+            setVoiceRecordingBarVisible(false);
 
-            if (blob.size === 0) return;
+            if (wasDiscarded || blob.size === 0) return;
             if (blob.size > MAX_GENERIC_FILE_BYTES) {
                 showToast("Voice note must be under 20 MB.");
                 return;
@@ -4209,6 +4588,7 @@ async function toggleVoiceRecording() {
             try {
                 const msgRef = doc(collection(db, "chats", chatId, "messages"));
                 const ext = mimeType.includes("mp4") ? "m4a" : mimeType.includes("ogg") ? "ogg" : "webm";
+                const fileSize = formatFileSize(blob.size);
                 const audioUrl = blob.size > 480 * 1024
                     ? await uploadMediaBlobWithRetry(
                         blob,
@@ -4222,7 +4602,7 @@ async function toggleVoiceRecording() {
                     : await readFileAsDataUrl(blob);
                 await persistMessageToChat(
                     chatId,
-                    { type: "audio", audio: audioUrl, duration, mode: "data" },
+                    { type: "audio", audio: audioUrl, duration, fileSize, mode: "data" },
                     partnerInfo.uid,
                     msgRef.id
                 );
@@ -4233,14 +4613,16 @@ async function toggleVoiceRecording() {
 
         voiceRecorder.start(250);
         voiceRecordingTimer = setInterval(() => {
-            if (sendBtn && voiceRecording) {
-                const sec = Math.floor((Date.now() - voiceRecordingStart) / 1000);
-                sendBtn.title = `Recording ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+            if (voiceRecording) {
+                updateVoiceRecordingTimerUI();
             }
-        }, 500);
+        }, 250);
         updateSendButton();
     } catch {
+        stopVoiceRecAnalyser();
+        setVoiceRecordingBarVisible(false);
         voiceRecording = false;
+        voiceRecPaused = false;
         voiceRecorder = null;
         updateSendButton();
         showToast("Microphone permission is needed for voice messages.");
@@ -4249,11 +4631,88 @@ async function toggleVoiceRecording() {
 
 const handleVoiceAction = toggleVoiceRecording;
 
+if (voiceRecPreviewBtn) {
+    voiceRecPreviewBtn.addEventListener("click", async () => {
+        if (!voiceRecPreviewAudio) {
+            showVoiceRecPreview();
+        }
+        if (!voiceRecPreviewAudio) return;
+        if (!voiceRecPreviewAudio.paused) {
+            voiceRecPreviewAudio.pause();
+            if (voiceRecPreviewRaf) {
+                cancelAnimationFrame(voiceRecPreviewRaf);
+                voiceRecPreviewRaf = 0;
+            }
+            voiceRecPreviewBtn.textContent = "▶";
+            voiceRecPreviewBtn.setAttribute("aria-label", "Preview recording");
+        } else {
+            stopActiveVoicePlayback();
+            voiceRecPreviewAudio.playbackRate = voicePlaybackRate;
+            try {
+                await voiceRecPreviewAudio.play();
+                voiceRecPreviewBtn.textContent = "⏸";
+                voiceRecPreviewBtn.setAttribute("aria-label", "Pause preview");
+                voiceRecPreviewRaf = requestAnimationFrame(tickVoiceRecPreview);
+            } catch {
+                showToast("Could not play recording preview.");
+            }
+        }
+    });
+}
+if (voiceRecPreviewTrackEl) {
+    let previewScrubbing = false;
+    const seekPreview = (clientX) => {
+        if (!voiceRecPreviewAudio) return;
+        const rect = voiceRecPreviewTrackEl.getBoundingClientRect();
+        if (!rect.width) return;
+        const ratio = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+        const dur = Number.isFinite(voiceRecPreviewAudio.duration) && voiceRecPreviewAudio.duration > 0
+            ? voiceRecPreviewAudio.duration
+            : Math.max(1, voiceRecAccumMs / 1000);
+        voiceRecPreviewAudio.currentTime = ratio * dur;
+        const pct = ratio * 100;
+        if (voiceRecPreviewFillEl) voiceRecPreviewFillEl.style.width = `${pct}%`;
+        if (voiceRecPreviewDotEl) voiceRecPreviewDotEl.style.left = `${pct}%`;
+        voiceRecPreviewTrackEl.setAttribute("aria-valuenow", String(Math.round(pct)));
+        if (voiceRecPreviewTimeEl) voiceRecPreviewTimeEl.textContent = formatVoiceTime(voiceRecPreviewAudio.currentTime);
+    };
+    voiceRecPreviewTrackEl.addEventListener("pointerdown", (e) => {
+        previewScrubbing = true;
+        try { voiceRecPreviewTrackEl.setPointerCapture(e.pointerId); } catch {}
+        seekPreview(e.clientX);
+    });
+    voiceRecPreviewTrackEl.addEventListener("pointermove", (e) => {
+        if (!previewScrubbing) return;
+        seekPreview(e.clientX);
+    });
+    const endPreviewScrub = (e) => {
+        if (!previewScrubbing) return;
+        previewScrubbing = false;
+        try { voiceRecPreviewTrackEl.releasePointerCapture(e.pointerId); } catch {}
+    };
+    voiceRecPreviewTrackEl.addEventListener("pointerup", endPreviewScrub);
+    voiceRecPreviewTrackEl.addEventListener("pointercancel", endPreviewScrub);
+}
+if (voiceDiscardBtn) {
+    voiceDiscardBtn.addEventListener("click", discardVoiceRecording);
+}
+if (voicePauseResumeBtn) {
+    voicePauseResumeBtn.addEventListener("click", toggleVoiceRecPause);
+}
+if (voiceSendBtn) {
+    voiceSendBtn.addEventListener("click", () => {
+        clearVoiceRecPreview();
+        voiceRecDiscardRequested = false;
+        stopVoiceRecording();
+    });
+}
+
 function stopVoiceRecording() {
     if (!voiceRecorder || !voiceRecording) return;
     voiceRecording = false;
     clearInterval(voiceRecordingTimer);
     voiceRecordingTimer = null;
+    stopVoiceRecAnalyser();
     updateSendButton();
     if (voiceRecorder.state !== "inactive") {
         voiceRecorder.stop();
@@ -4281,6 +4740,10 @@ function resetVoiceWaveBars(waveEl) {
         bar.style.height = `${baseH}px`;
         bar.classList.remove("is-played", "is-active");
     });
+    const dot = waveEl.closest(".voiceWaveWrap")?.querySelector(".voiceScrubDot");
+    if (dot) {
+        dot.style.left = "0%";
+    }
 }
 
 function formatVoiceSeconds(seconds) {
@@ -4322,6 +4785,10 @@ function updateVoiceWaveVisuals(waveEl, barEls, progressPct, analyser, freqData,
         }
     }
     waveEl.setAttribute("aria-valuenow", String(Math.round(progressPct)));
+    const dot = waveEl.closest(".voiceWaveWrap")?.querySelector(".voiceScrubDot");
+    if (dot) {
+        dot.style.left = `${progressPct}%`;
+    }
 }
 
 function restoreVoiceRestingHeights(waveEl) {
@@ -4464,12 +4931,16 @@ async function ensureVoiceAudioLoaded(audioData, button, waveEl, durationEl) {
         }
     }
 
-    activeVoiceNodes = { sourceNode, analyser, freqData, waveEl, button, durationEl };
+    activeVoiceNodes = { sourceNode, analyser, freqData, waveEl, button, durationEl, msgId: button?.closest(".voiceMessage")?.dataset.msgId || "" };
+    audio.playbackRate = voicePlaybackRate;
 
     audio.onended = () => {
         if (currentVoiceAudio === audio) {
+            const endedMsgId = activeVoiceNodes?.msgId || "";
+            const endedSrc = audio.datasetSrc || "";
             stopActiveVoicePlayback();
             currentVoiceAudio = null;
+            playNextVoiceMessageAfter(endedMsgId, endedSrc);
         }
     };
 
@@ -4481,6 +4952,29 @@ async function ensureVoiceAudioLoaded(audioData, button, waveEl, durationEl) {
     };
 
     return audio;
+}
+
+function playNextVoiceMessageAfter(endedMsgId, endedSrc) {
+    const idx = chatHistory.findIndex((m) =>
+        m.type === "audio" && !m._pending && !m._failed && ((endedMsgId && m.id === endedMsgId) || (endedSrc && m.audio === endedSrc))
+    );
+    if (idx < 0) return;
+    for (let i = idx + 1; i < chatHistory.length; i += 1) {
+        const nextMsg = chatHistory[i];
+        if (nextMsg && nextMsg.type === "audio" && nextMsg.audio && !nextMsg._pending && !nextMsg._failed) {
+            const nextBox = Array.from(document.querySelectorAll(".voiceMessage")).find(
+                (el) => el.dataset.msgId === nextMsg.id
+            );
+            const nextBtn = nextBox?.querySelector(".voicePlayBtn") || null;
+            const nextWave = nextBox?.querySelector(".voiceWave") || null;
+            const nextDur = nextBox?.querySelector(".voiceDuration") || null;
+            if (nextBox) {
+                nextBox.scrollIntoView({ behavior: "smooth", block: "nearest" });
+            }
+            playVoiceMessage(nextMsg.audio, nextBtn, nextWave, nextDur, nextMsg.id);
+            break;
+        }
+    }
 }
 
 async function seekVoiceWave(audioData, ratio, button, waveEl, durationEl) {
@@ -4518,11 +5012,12 @@ async function seekVoiceWave(audioData, ratio, button, waveEl, durationEl) {
     }
 }
 
-async function playVoiceMessage(audioData, button, waveElArg = null, durationElArg = null) {
+async function playVoiceMessage(audioData, button, waveElArg = null, durationElArg = null, msgIdArg = "") {
     if (!audioData) return;
     const voiceBox = button?.closest(".voiceMessage");
     const waveEl = waveElArg || voiceBox?.querySelector(".voiceWave") || null;
     const durationEl = durationElArg || voiceBox?.querySelector(".voiceDuration") || null;
+    const resolvedMsgId = msgIdArg || voiceBox?.dataset.msgId || "";
 
     if (currentVoiceAudio && currentVoiceAudio.datasetSrc === audioData) {
         if (!currentVoiceAudio.paused) {
@@ -4538,7 +5033,9 @@ async function playVoiceMessage(audioData, button, waveElArg = null, durationElA
                 activeVoiceNodes.button = button || activeVoiceNodes.button;
                 activeVoiceNodes.waveEl = waveEl || activeVoiceNodes.waveEl;
                 activeVoiceNodes.durationEl = durationEl || activeVoiceNodes.durationEl;
+                activeVoiceNodes.msgId = resolvedMsgId || activeVoiceNodes.msgId;
             }
+            currentVoiceAudio.playbackRate = voicePlaybackRate;
             await currentVoiceAudio.play();
             startVoiceTickLoop(
                 currentVoiceAudio,
@@ -4558,6 +5055,8 @@ async function playVoiceMessage(audioData, button, waveElArg = null, durationElA
     try {
         const audio = await ensureVoiceAudioLoaded(audioData, button, waveEl, durationEl);
         if (!audio) return;
+        if (activeVoiceNodes && resolvedMsgId) activeVoiceNodes.msgId = resolvedMsgId;
+        audio.playbackRate = voicePlaybackRate;
         await audio.play();
         startVoiceTickLoop(
             audio,
@@ -5101,6 +5600,7 @@ function subscribeToChat() {
                 }
                 pendingOptimisticMessages.delete(docSnap.id);
                 failedOptimisticMessages.delete(docSnap.id);
+                removeOfflineQueueItem(getOfflineQueueKey(currentUser?.uid, chatId), docSnap.id);
             }
 
             if (data.senderId !== currentUser.uid && (!data.read || !data.delivered)) {
@@ -5108,18 +5608,56 @@ function subscribeToChat() {
             }
         });
 
+        const queueKey = getOfflineQueueKey(currentUser?.uid, chatId);
+        const persistedQueue = loadOfflineQueue(queueKey);
+        persistedQueue.forEach((entry) => {
+            if (!entry || !entry.id) return;
+            if (serverIds.has(entry.id)) {
+                removeOfflineQueueItem(queueKey, entry.id);
+                return;
+            }
+            if (!pendingOptimisticMessages.has(entry.id) && !failedOptimisticMessages.has(entry.id)) {
+                failedOptimisticMessages.set(entry.id, {
+                    targetChatId: entry.targetChatId || chatId,
+                    payload: entry.payload,
+                    recipientUid: entry.recipientUid || ""
+                });
+                list.push({
+                    ...entry.payload,
+                    id: entry.id,
+                    senderId: currentUser.uid,
+                    senderName: currentUser.name,
+                    createdAtMs: Number(entry.createdAtMs || Date.now()),
+                    _pending: !navigator.onLine,
+                    _failed: navigator.onLine
+                });
+            }
+        });
+
         const nowMs = Date.now();
         pendingOptimisticMessages.forEach((entry, id) => {
             if (serverIds.has(id) || (nowMs - entry.addedAt) > 60000) {
                 pendingOptimisticMessages.delete(id);
-            } else if (entry.chatId === chatId) {
+            } else if (entry.chatId === chatId && !list.some((m) => m.id === id)) {
                 list.push(entry.msg);
             }
         });
         failedOptimisticMessages.forEach((entry, id) => {
-            if (!serverIds.has(id) && entry.targetChatId === chatId) {
+            if (!serverIds.has(id) && entry.targetChatId === chatId && !list.some((m) => m.id === id)) {
                 const existing = chatHistory.find((m) => m.id === id);
-                if (existing) list.push({ ...existing, _pending: false, _failed: true });
+                if (existing) {
+                    list.push({ ...existing, _pending: false, _failed: true });
+                } else if (entry.payload) {
+                    list.push({
+                        ...entry.payload,
+                        id,
+                        senderId: currentUser.uid,
+                        senderName: currentUser.name,
+                        createdAtMs: Number(entry.createdAtMs || Date.now()),
+                        _pending: false,
+                        _failed: true
+                    });
+                }
             }
         });
         list.sort((a, b) => Number(a.createdAtMs || 0) - Number(b.createdAtMs || 0));
