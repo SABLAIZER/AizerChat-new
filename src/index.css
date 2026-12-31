@@ -23,3 +23,29 @@
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
+@keyframes reactionPillPopIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.14);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-reaction-pop {
+  animation: reactionPillPopIn 260ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-reaction-pop {
+    animation: none;
+  }
+}

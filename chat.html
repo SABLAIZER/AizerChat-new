@@ -57,6 +57,12 @@
             <button id="smsTopupOpenBtn" class="smsTopupBtn" type="button">+ 1₵ = 30 SMS</button>
         </div>
 
+        <!-- NETWORK / PENDING SEND BANNER -->
+        <div id="networkStatusBanner" class="networkStatusBanner" role="status" aria-live="polite" hidden>
+            <span id="networkStatusIcon" class="networkStatusIcon" aria-hidden="true">⚠</span>
+            <span id="networkStatusText" class="networkStatusText">Poor connection — messages will send when back online</span>
+        </div>
+
         <!-- SEARCH BAR -->
         <div id="chatSearchBar" class="chatSearchBar">
             <button id="closeChatSearch" type="button">✕</button>
@@ -116,6 +122,10 @@
             </div>
             <div class="mediaUploadProgressTrack">
                 <div id="mediaUploadProgressFill" class="mediaUploadProgressFill"></div>
+            </div>
+            <div id="storageSetupGuide" class="storageSetupGuide" hidden>
+                <span class="storageSetupGuideText">Cloud Storage isn't enabled yet — videos use 35 MB Firestore fallback. Enable <strong>Build → Storage → Get started</strong> in Firebase Console for 200 MB uploads.</span>
+                <button id="storageSetupDismissBtn" class="storageSetupDismissBtn" type="button" aria-label="Dismiss storage tip">✕</button>
             </div>
         </div>
 
@@ -215,6 +225,7 @@
         <div class="previewInfo">
             <div id="attachmentFileName"></div>
             <div id="attachmentFileSize"></div>
+            <div id="uploadLimitsHint" class="uploadLimitsHint">Images: 20 MB • Videos: 35 MB (Firestore) / 200 MB with Cloud Storage</div>
         </div>
         <input id="attachmentCaption" class="attachmentCaptionInput" type="text" placeholder="Add a caption..." autocomplete="off">
         <label class="viewOnceOption" id="viewOnceOptionRow">

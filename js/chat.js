@@ -122,6 +122,16 @@ const mediaUploadProgressPct = document.getElementById("mediaUploadProgressPct")
 const mediaUploadProgressFill = document.getElementById("mediaUploadProgressFill");
 const mediaUploadResumeBtn = document.getElementById("mediaUploadResumeBtn");
 const mediaUploadDismissBtn = document.getElementById("mediaUploadDismissBtn");
+const storageSetupGuide = document.getElementById("storageSetupGuide");
+const storageSetupDismissBtn = document.getElementById("storageSetupDismissBtn");
+const uploadLimitsHint = document.getElementById("uploadLimitsHint");
+
+const networkStatusBanner = document.getElementById("networkStatusBanner");
+const networkStatusIcon = document.getElementById("networkStatusIcon");
+const networkStatusText = document.getElementById("networkStatusText");
+
+const typingIndicatorEl = document.getElementById("typingIndicator");
+const typingTextEl = document.getElementById("typingText");
 
 const messageInfoModal = document.getElementById("messageInfoModal");
 const closeMessageInfoModal = document.getElementById("closeMessageInfoModal");
@@ -178,7 +188,16 @@ let pendingNewMessagesCount = 0;
 let hasInitialMessagesLoaded = false;
 let knownMessageIds = new Set();
 const pendingOptimisticMessages = new Map();
+const failedOptimisticMessages = new Map();
+const pendingWriteTimers = new Map();
+const previousReactionCounts = new Map();
+const recentlyAnimatedReactions = new Set();
+const reactionAnimTimers = new Map();
+let networkState = navigator.onLine ? "online" : "offline";
+let networkReconnectFlashTimer = 0;
 let storageBucketUnavailable = false;
+let storageGuideDismissed = false;
+const BASE_DOC_TITLE = "AizerChat Chat";
 const resolvedChunkMediaCache = new Map();
 let pausedUploadSession = null;
 let activeUploadRunning = false;
@@ -266,11 +285,130 @@ function isSentByMe(msg) {
     return msg && currentUser && msg.senderId === currentUser.uid;
 }
 
+function isPoorNetworkConnection() {
+    if (!navigator.onLine) return true;
+    const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    if (!conn) return false;
+    const type = String(conn.effectiveType || "").toLowerCase();
+    return type === "slow-2g" || type === "2g" || (typeof conn.downlink === "number" && conn.downlink > 0 && conn.downlink < 0.35);
+}
+
+function updateNetworkStatusBanner(overrideState = "") {
+    if (!networkStatusBanner) return;
+    if (overrideState === "reconnecting") {
+        networkStatusBanner.hidden = false;
+        networkStatusBanner.className = "networkStatusBanner is-reconnecting";
+        if (networkStatusIcon) networkStatusIcon.textContent = "✓";
+        if (networkStatusText) networkStatusText.textContent = "Back online — syncing pending messages";
+        return;
+    }
+
+    const pendingCount = pendingOptimisticMessages.size;
+    const failedCount = failedOptimisticMessages.size;
+    const hasSlowPending = Array.from(pendingOptimisticMessages.values()).some((entry) => entry.slowWarning);
+
+    if (!navigator.onLine || networkState === "offline") {
+        networkStatusBanner.hidden = false;
+        networkStatusBanner.className = "networkStatusBanner is-offline";
+        if (networkStatusIcon) networkStatusIcon.textContent = "📡";
+        if (networkStatusText) {
+            networkStatusText.textContent = pendingCount > 0
+                ? `No internet — ${pendingCount} message${pendingCount === 1 ? " hasn't" : "s haven't"} sent yet`
+                : "Offline — messages will send once you're back online";
+        }
+        return;
+    }
+
+    if (failedCount > 0) {
+        networkStatusBanner.hidden = false;
+        networkStatusBanner.className = "networkStatusBanner";
+        if (networkStatusIcon) networkStatusIcon.textContent = "⚠";
+        if (networkStatusText) {
+            networkStatusText.textContent = `${failedCount} message${failedCount === 1 ? "" : "s"} not sent due to poor network — tap Retry`;
+        }
+        return;
+    }
+
+    if (hasSlowPending || networkState === "slow" || isPoorNetworkConnection()) {
+        networkStatusBanner.hidden = false;
+        networkStatusBanner.className = "networkStatusBanner";
+        if (networkStatusIcon) networkStatusIcon.textContent = "⚠";
+        if (networkStatusText) {
+            networkStatusText.textContent = hasSlowPending
+                ? "Poor network — your message has not been sent yet"
+                : "Slow connection — sending may take a moment";
+        }
+        return;
+    }
+
+    networkStatusBanner.hidden = true;
+    networkStatusBanner.className = "networkStatusBanner";
+}
+
+function evaluateNetworkState() {
+    if (!navigator.onLine) {
+        networkState = "offline";
+    } else if (isPoorNetworkConnection()) {
+        networkState = "slow";
+    } else {
+        networkState = "online";
+    }
+    updateNetworkStatusBanner();
+}
+
+window.addEventListener("offline", () => {
+    networkState = "offline";
+    updateNetworkStatusBanner();
+});
+
+window.addEventListener("online", () => {
+    networkState = isPoorNetworkConnection() ? "slow" : "online";
+    clearTimeout(networkReconnectFlashTimer);
+    if (pendingOptimisticMessages.size > 0 || failedOptimisticMessages.size > 0) {
+        updateNetworkStatusBanner("reconnecting");
+        retryAllFailedMessages();
+        networkReconnectFlashTimer = window.setTimeout(() => updateNetworkStatusBanner(), 2800);
+    } else {
+        updateNetworkStatusBanner();
+    }
+});
+
+if (navigator.connection?.addEventListener) {
+    navigator.connection.addEventListener("change", evaluateNetworkState);
+}
+evaluateNetworkState();
+
+function updateDocumentUnreadTitle() {
+    const count = pendingNewMessagesCount;
+    document.title = count > 0 ? `(${count > 99 ? "99+" : count}) ${BASE_DOC_TITLE}` : BASE_DOC_TITLE;
+}
+
+function updateStorageSetupGuideVisibility(forceShow = false) {
+    if (!storageSetupGuide) return;
+    if (storageGuideDismissed && !forceShow) {
+        storageSetupGuide.hidden = true;
+        return;
+    }
+    const shouldShow = forceShow || storageBucketUnavailable;
+    storageSetupGuide.hidden = !shouldShow;
+}
+
+if (storageSetupDismissBtn) {
+    storageSetupDismissBtn.addEventListener("click", () => {
+        storageGuideDismissed = true;
+        if (storageSetupGuide) storageSetupGuide.hidden = true;
+    });
+}
+
 function createMessageMeta(msg, inline = false) {
     const mine = isSentByMe(msg);
     let ticksHtml = "";
     if (mine) {
-        if (msg.read) {
+        if (msg._failed) {
+            ticksHtml = `<button class="messageRetryBtn" type="button" data-retry-id="${escapeHTML(msg.id || "")}" title="Not sent — tap to retry" aria-label="Retry sending message">! Retry</button>`;
+        } else if (msg._pending) {
+            ticksHtml = `<span class="messageTicks pending" title="Waiting for network — not sent yet" aria-label="Sending pending"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 4.8V8l2.2 1.6"/></svg></span>`;
+        } else if (msg.read) {
             ticksHtml = `<span class="messageTicks read" title="Read" aria-label="Read"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8.5l3 3 6-6"/><path d="M5.8 11.5l1.2 1 7.2-7"/></svg></span>`;
         } else if (msg.delivered) {
             ticksHtml = `<span class="messageTicks" title="Delivered" aria-label="Delivered"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8.5l3 3 6-6"/><path d="M5.8 11.5l1.2 1 7.2-7"/></svg></span>`;
@@ -323,6 +461,22 @@ function createEditedLabel(msg) {
 
 const reactionOptions = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
 
+function getReactionAnimKey(msgId, reaction) {
+    return `${msgId || ""}::${reaction}`;
+}
+
+function markReactionPopIn(msgId, reaction) {
+    if (!msgId || !reaction) return;
+    const key = getReactionAnimKey(msgId, reaction);
+    recentlyAnimatedReactions.add(key);
+    const prevTimer = reactionAnimTimers.get(key);
+    if (prevTimer) clearTimeout(prevTimer);
+    reactionAnimTimers.set(key, window.setTimeout(() => {
+        recentlyAnimatedReactions.delete(key);
+        reactionAnimTimers.delete(key);
+    }, 450));
+}
+
 function createReactionDisplay(msg) {
     if (!msg.reactions || Object.keys(msg.reactions).length === 0) return "";
     return `
@@ -333,8 +487,9 @@ function createReactionDisplay(msg) {
                         ? msg.reactions[reaction].length
                         : Number(msg.reactions[reaction] || 0);
                     if (count <= 0) return "";
+                    const isPopping = recentlyAnimatedReactions.has(getReactionAnimKey(msg.id, reaction));
                     return `
-                        <button class="reactionBadge" data-reaction="${escapeHTML(reaction)}" type="button">
+                        <button class="reactionBadge${isPopping ? " is-popping" : ""}" data-reaction="${escapeHTML(reaction)}" type="button">
                             ${reaction} <span>${count}</span>
                         </button>
                     `;
@@ -485,13 +640,26 @@ function syncPartnerUI() {
     if (profileAvatar) profileAvatar.src = avatarSrc;
     if (callAvatar) callAvatar.src = avatarSrc;
 
-    const statusText = chatMeta?.isAdmin
-        ? "Official Admin • Always here"
-        : isTextMode()
-            ? "SMS Mode (1-on-1)"
-            : "Online";
-    if (contactStatus) contactStatus.textContent = statusText;
+    const isTyping = Boolean(partnerInfo.isTyping);
+    const statusText = isTyping
+        ? "typing..."
+        : chatMeta?.isAdmin
+            ? "Official Admin • Always here"
+            : isTextMode()
+                ? "SMS Mode (1-on-1)"
+                : (partnerInfo.status || "Online");
+    if (contactStatus) {
+        contactStatus.textContent = statusText;
+        contactStatus.classList.toggle("is-typing", isTyping);
+    }
     if (profileStatus) profileStatus.textContent = statusText;
+
+    if (typingIndicatorEl) {
+        typingIndicatorEl.classList.toggle("show", isTyping);
+        if (typingTextEl && isTyping) {
+            typingTextEl.textContent = `${partnerInfo.name || "Contact"} is typing...`;
+        }
+    }
 }
 
 function isMessagesNearBottom(threshold = 80) {
@@ -501,6 +669,7 @@ function isMessagesNearBottom(threshold = 80) {
 }
 
 function updateNewMessagesFab() {
+    updateDocumentUnreadTitle();
     if (!newMessagesFab) return;
     const shouldShow = pendingNewMessagesCount > 0 && !isMessagesNearBottom();
     if (shouldShow) {
@@ -774,25 +943,74 @@ function loadMessages(options = {}) {
         }
 
         if (msg.type === "audio") {
+            const restingHeights = [10, 18, 13, 24, 19, 12, 22, 26, 15, 20, 14, 23, 17, 11];
+            const isActiveThis = currentVoiceAudio && currentVoiceAudio.datasetSrc === msg.audio;
+            const savedPct = isActiveThis && Number.isFinite(currentVoiceAudio.duration) && currentVoiceAudio.duration > 0
+                ? Math.min(100, Math.max(0, (currentVoiceAudio.currentTime / currentVoiceAudio.duration) * 100))
+                : 0;
+            const isPlayingThis = isActiveThis && !currentVoiceAudio.paused;
+            const waveBarsHtml = restingHeights
+                .map((h, i) => {
+                    const barStart = (i / restingHeights.length) * 100;
+                    const barEnd = ((i + 1) / restingHeights.length) * 100;
+                    const cls = isPlayingThis && savedPct >= barStart && savedPct < barEnd
+                        ? "is-active"
+                        : savedPct >= barEnd
+                            ? "is-played"
+                            : "";
+                    return `<span class="${cls}" style="height:${h}px" data-base-height="${h}"></span>`;
+                })
+                .join("");
+            const displayDuration = isActiveThis && currentVoiceAudio.currentTime > 0
+                ? `${formatVoiceSeconds(currentVoiceAudio.currentTime)}`
+                : (msg.duration || "0:00");
             wrapper.innerHTML = `
                 ${forwarded}
                 ${replyInside}
                 <div class="voiceMessage">
-                    <button class="voicePlayBtn" type="button">▶</button>
-                    <div class="voiceWave">
-                        <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
-                    </div>
-                    <span class="voiceDuration">${escapeHTML(msg.duration || "0:00")}</span>
+                    <button class="voicePlayBtn" type="button" aria-label="${isPlayingThis ? "Pause voice note" : "Play voice note"}">${isPlayingThis ? "⏸" : "▶"}</button>
+                    <div class="voiceWave ${isPlayingThis ? "is-playing" : ""}" role="slider" aria-label="Seek voice note" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(savedPct)}" tabindex="0">${waveBarsHtml}</div>
+                    <span class="voiceDuration" data-total-duration="${escapeHTML(msg.duration || "0:00")}">${escapeHTML(displayDuration)}</span>
                 </div>
                 ${createReactionDisplay(msg)}
                 ${createMessageMeta(msg)}
             `;
             const voiceButton = wrapper.querySelector(".voicePlayBtn");
+            const waveEl = wrapper.querySelector(".voiceWave");
+            const durationEl = wrapper.querySelector(".voiceDuration");
             if (voiceButton) {
                 voiceButton.addEventListener("click", (e) => {
                     e.stopPropagation();
-                    playVoiceMessage(msg.audio, voiceButton);
+                    playVoiceMessage(msg.audio, voiceButton, waveEl, durationEl);
                 });
+            }
+            if (waveEl) {
+                let scrubbing = false;
+                const computeRatio = (clientX) => {
+                    const rect = waveEl.getBoundingClientRect();
+                    if (!rect.width) return 0;
+                    return Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+                };
+                waveEl.addEventListener("pointerdown", (e) => {
+                    e.stopPropagation();
+                    scrubbing = true;
+                    waveEl.classList.add("is-scrubbing");
+                    try { waveEl.setPointerCapture(e.pointerId); } catch {}
+                    seekVoiceWave(msg.audio, computeRatio(e.clientX), voiceButton, waveEl, durationEl);
+                });
+                waveEl.addEventListener("pointermove", (e) => {
+                    if (!scrubbing) return;
+                    e.stopPropagation();
+                    seekVoiceWave(msg.audio, computeRatio(e.clientX), voiceButton, waveEl, durationEl);
+                });
+                const endScrub = (e) => {
+                    if (!scrubbing) return;
+                    scrubbing = false;
+                    waveEl.classList.remove("is-scrubbing");
+                    try { waveEl.releasePointerCapture(e.pointerId); } catch {}
+                };
+                waveEl.addEventListener("pointerup", endScrub);
+                waveEl.addEventListener("pointercancel", endScrub);
             }
             messagesEl.appendChild(wrapper);
             return;
@@ -834,11 +1052,38 @@ function restoreSelection() {
             message.classList.add("selectedMessage");
         }
     });
+
+    messagesEl.querySelectorAll(".messageRetryBtn").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const retryId = btn.dataset.retryId || "";
+            if (retryId) retryFailedMessage(retryId);
+        });
+    });
 }
 
 // =========================================================
 // CORE FIRESTORE MESSAGE DISPATCH
 // =========================================================
+async function retryFailedMessage(msgId) {
+    const failed = failedOptimisticMessages.get(msgId);
+    if (!failed) return;
+    failedOptimisticMessages.delete(msgId);
+    chatHistory = chatHistory.filter((m) => m.id !== msgId);
+    try {
+        await persistMessageToChat(failed.targetChatId, failed.payload, failed.recipientUid, msgId);
+    } catch {
+        // Error state already reflected in message bubble & network banner
+    }
+}
+
+async function retryAllFailedMessages() {
+    const ids = Array.from(failedOptimisticMessages.keys());
+    for (const id of ids) {
+        await retryFailedMessage(id);
+    }
+}
+
 async function persistMessageToChat(targetChatId, payload, recipientUid, preAllocatedMsgId = "") {
     const now = Date.now();
     const resolvedMode = payload.mode === "text" || payload.mode === "data"
@@ -883,9 +1128,11 @@ async function persistMessageToChat(targetChatId, payload, recipientUid, preAllo
         const localMsg = {
             ...docPayload,
             id: msgRef.id,
-            createdAtMs: now
+            createdAtMs: now,
+            _pending: true,
+            _failed: false
         };
-        pendingOptimisticMessages.set(msgRef.id, { chatId: targetChatId, msg: localMsg, addedAt: now });
+        pendingOptimisticMessages.set(msgRef.id, { chatId: targetChatId, msg: localMsg, addedAt: now, slowWarning: false });
         knownMessageIds.add(msgRef.id);
         if (!chatHistory.some((m) => m.id === msgRef.id)) {
             chatHistory = [...chatHistory, localMsg];
@@ -893,6 +1140,17 @@ async function persistMessageToChat(targetChatId, payload, recipientUid, preAllo
         }
         pendingNewMessagesCount = 0;
         updateNewMessagesFab();
+
+        const existingTimer = pendingWriteTimers.get(msgRef.id);
+        if (existingTimer) clearTimeout(existingTimer);
+        pendingWriteTimers.set(msgRef.id, window.setTimeout(() => {
+            const entry = pendingOptimisticMessages.get(msgRef.id);
+            if (entry) {
+                entry.slowWarning = true;
+                updateNetworkStatusBanner();
+            }
+        }, !navigator.onLine ? 120 : 3500));
+        updateNetworkStatusBanner();
     }
 
     try {
@@ -900,12 +1158,28 @@ async function persistMessageToChat(targetChatId, payload, recipientUid, preAllo
             setDoc(msgRef, docPayload),
             updateDoc(doc(db, "chats", targetChatId), chatUpdate)
         ]);
+        const t = pendingWriteTimers.get(msgRef.id);
+        if (t) {
+            clearTimeout(t);
+            pendingWriteTimers.delete(msgRef.id);
+        }
+        failedOptimisticMessages.delete(msgRef.id);
+        updateNetworkStatusBanner();
     } catch (err) {
+        const t = pendingWriteTimers.get(msgRef.id);
+        if (t) {
+            clearTimeout(t);
+            pendingWriteTimers.delete(msgRef.id);
+        }
         if (showOptimistic) {
             pendingOptimisticMessages.delete(msgRef.id);
-            knownMessageIds.delete(msgRef.id);
-            chatHistory = chatHistory.filter((m) => m.id !== msgRef.id);
+            failedOptimisticMessages.set(msgRef.id, { targetChatId, payload, recipientUid });
+            chatHistory = chatHistory.map((m) =>
+                m.id === msgRef.id ? { ...m, _pending: false, _failed: true } : m
+            );
             loadMessages({ autoScroll: false });
+            updateNetworkStatusBanner();
+            showToast(!navigator.onLine ? "No internet — message saved as unsent." : "Poor network — message not sent yet. Tap Retry.");
         }
         throw err;
     }
@@ -1121,15 +1395,22 @@ async function toggleReaction(index, reaction) {
 
     const reactions = { ...(msg.reactions || {}) };
     const existing = reactions[reaction];
+    let didAdd = false;
     if (Array.isArray(existing)) {
         const hasMine = existing.includes(currentUser.uid);
         const updatedArr = hasMine
             ? existing.filter((u) => u !== currentUser.uid)
             : [...existing, currentUser.uid];
+        if (!hasMine) didAdd = true;
         if (updatedArr.length === 0) delete reactions[reaction];
         else reactions[reaction] = updatedArr;
     } else {
         reactions[reaction] = [currentUser.uid];
+        didAdd = true;
+    }
+
+    if (didAdd) {
+        markReactionPopIn(msg.id, reaction);
     }
 
     try {
@@ -2007,6 +2288,7 @@ function setMediaUploadProgress(visible, text = "", pct = 0, options = {}) {
             mediaUploadResumeBtn.disabled = false;
         }
         if (mediaUploadDismissBtn) mediaUploadDismissBtn.hidden = true;
+        updateStorageSetupGuideVisibility(false);
         return;
     }
     const isError = Boolean(options.isError);
@@ -2025,6 +2307,7 @@ function setMediaUploadProgress(visible, text = "", pct = 0, options = {}) {
     if (mediaUploadDismissBtn) {
         mediaUploadDismissBtn.hidden = !showResume;
     }
+    updateStorageSetupGuideVisibility(Boolean(options.showStorageGuide));
 }
 
 function sanitizeStorageName(name) {
@@ -2237,6 +2520,7 @@ async function uploadMediaBlob(blob, folder, fileName, onProgress, messageId = "
         const bucketReady = await isStorageBucketReady();
         if (!bucketReady) {
             storageBucketUnavailable = true;
+            updateStorageSetupGuideVisibility(false);
         }
     }
 
@@ -3108,6 +3392,19 @@ function showAttachmentPreview() {
     }
     if (attachmentFileName) attachmentFileName.textContent = pendingAttachment.fileName || "";
     if (attachmentFileSize) attachmentFileSize.textContent = pendingAttachment.fileSize || "";
+    if (uploadLimitsHint) {
+        const isVideo = pendingAttachment.type === "video" ||
+            (Array.isArray(pendingAttachment.entries) && pendingAttachment.entries.some((e) => e.kind === "video"));
+        if (storageBucketUnavailable && isVideo) {
+            uploadLimitsHint.textContent = "Cloud Storage not enabled: Videos capped at 35 MB (Firestore fallback). Enable Build → Storage in Firebase Console for 200 MB.";
+            uploadLimitsHint.classList.add("is-warning");
+        } else {
+            uploadLimitsHint.textContent = storageBucketUnavailable
+                ? "Images: 20 MB • Videos: 35 MB max (enable Cloud Storage for 200 MB)"
+                : "Images: 20 MB • Videos: 200 MB max (auto-compressed to 720p)";
+            uploadLimitsHint.classList.toggle("is-warning", false);
+        }
+    }
     if (attachmentCaption) {
         attachmentCaption.value = "";
         attachmentCaption.style.display = pendingAttachment.type === "file" ? "none" : "block";
@@ -3394,7 +3691,12 @@ async function runVideoUploadSession(session) {
         if (err?.message === "STORAGE_CHUNK_LIMIT") {
             pausedUploadSession = null;
             revokeAttachmentUrls(session.attachment);
-            setMediaUploadProgress(false);
+            setMediaUploadProgress(true, "Over 35 MB — trim or enable Cloud Storage", 100, {
+                isError: true,
+                showResume: false,
+                showStorageGuide: true
+            });
+            if (mediaUploadDismissBtn) mediaUploadDismissBtn.hidden = false;
             showToast("Video is over 35 MB without Cloud Storage. Trim shorter or enable Firebase Storage.");
             return;
         }
@@ -3958,34 +4260,315 @@ function stopVoiceRecording() {
     }
 }
 
-async function playVoiceMessage(audioData, button) {
-    if (!audioData) return;
-    const isSameSource = currentVoiceAudio && currentVoiceAudio.datasetSrc === audioData;
+let voicePlaybackRafId = 0;
+let activeVoiceNodes = null;
+
+function canAnalyzeVoiceUrl(url) {
+    if (!url) return false;
+    if (url.startsWith("data:") || url.startsWith("blob:")) return true;
+    try {
+        return new URL(url, window.location.href).origin === window.location.origin;
+    } catch {
+        return false;
+    }
+}
+
+function resetVoiceWaveBars(waveEl) {
+    if (!waveEl) return;
+    waveEl.classList.remove("is-playing");
+    waveEl.querySelectorAll("span").forEach((bar) => {
+        const baseH = bar.dataset.baseHeight || "12";
+        bar.style.height = `${baseH}px`;
+        bar.classList.remove("is-played", "is-active");
+    });
+}
+
+function formatVoiceSeconds(seconds) {
+    if (!Number.isFinite(seconds) || seconds < 0) return "0:00";
+    const whole = Math.max(0, Math.floor(seconds));
+    return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+function updateVoiceWaveVisuals(waveEl, barEls, progressPct, analyser, freqData, animateHeights = false) {
+    if (!waveEl) return;
+    const barCount = barEls.length;
+    if (barCount === 0) return;
+
+    if (animateHeights && analyser && freqData) {
+        analyser.getByteFrequencyData(freqData);
+    }
+    const usableBins = freqData ? Math.max(barCount, Math.min(freqData.length, 40)) : 0;
+
+    for (let i = 0; i < barCount; i += 1) {
+        const bar = barEls[i];
+        const barStart = (i / barCount) * 100;
+        const barEnd = ((i + 1) / barCount) * 100;
+        bar.classList.toggle("is-active", animateHeights && progressPct >= barStart && progressPct < barEnd);
+        bar.classList.toggle("is-played", progressPct >= barEnd);
+
+        if (animateHeights && analyser && freqData) {
+            const startBin = Math.floor((i / barCount) * usableBins);
+            const endBin = Math.max(startBin + 1, Math.floor(((i + 1) / barCount) * usableBins));
+            let sum = 0;
+            for (let b = startBin; b < endBin && b < freqData.length; b += 1) {
+                sum += freqData[b];
+            }
+            const avgNorm = sum / ((endBin - startBin) * 255);
+            const shaped = Math.min(1, Math.pow(avgNorm * (1 + i * 0.03), 0.78));
+            const baseH = Number(bar.dataset.baseHeight || 12);
+            const liveH = Math.round(5 + shaped * 23);
+            const blended = Math.max(5, Math.min(28, Math.round(baseH * 0.25 + liveH * 0.75)));
+            bar.style.height = `${blended}px`;
+        }
+    }
+    waveEl.setAttribute("aria-valuenow", String(Math.round(progressPct)));
+}
+
+function restoreVoiceRestingHeights(waveEl) {
+    if (!waveEl) return;
+    waveEl.classList.remove("is-playing");
+    waveEl.querySelectorAll("span").forEach((bar) => {
+        const baseH = bar.dataset.baseHeight || "12";
+        bar.style.height = `${baseH}px`;
+        bar.classList.remove("is-active");
+    });
+}
+
+function pauseActiveVoicePlayback() {
+    if (voicePlaybackRafId) {
+        cancelAnimationFrame(voicePlaybackRafId);
+        voicePlaybackRafId = 0;
+    }
     if (currentVoiceAudio && !currentVoiceAudio.paused) {
         currentVoiceAudio.pause();
-        currentVoiceAudio.currentTime = 0;
-        document.querySelectorAll(".voicePlayBtn").forEach((b) => (b.textContent = "▶"));
     }
-    if (isSameSource) {
-        currentVoiceAudio = null;
-        return;
+    if (activeVoiceNodes?.waveEl) {
+        restoreVoiceRestingHeights(activeVoiceNodes.waveEl);
     }
+    if (activeVoiceNodes?.button) {
+        activeVoiceNodes.button.textContent = "▶";
+        activeVoiceNodes.button.setAttribute("aria-label", "Resume voice note");
+    }
+}
+
+function stopActiveVoicePlayback() {
+    if (voicePlaybackRafId) {
+        cancelAnimationFrame(voicePlaybackRafId);
+        voicePlaybackRafId = 0;
+    }
+    if (activeVoiceNodes) {
+        try {
+            activeVoiceNodes.sourceNode?.disconnect();
+            activeVoiceNodes.analyser?.disconnect();
+        } catch {
+            // Ignore audio graph cleanup errors
+        }
+        resetVoiceWaveBars(activeVoiceNodes.waveEl);
+        if (activeVoiceNodes.durationEl?.dataset.totalDuration) {
+            activeVoiceNodes.durationEl.textContent = activeVoiceNodes.durationEl.dataset.totalDuration;
+        }
+        activeVoiceNodes = null;
+    }
+    if (currentVoiceAudio) {
+        try {
+            currentVoiceAudio.pause();
+            currentVoiceAudio.currentTime = 0;
+        } catch {
+            // Ignore reset error
+        }
+    }
+    document.querySelectorAll(".voicePlayBtn").forEach((b) => {
+        b.textContent = "▶";
+        b.setAttribute("aria-label", "Play voice note");
+    });
+    document.querySelectorAll(".voiceWave").forEach((wave) => resetVoiceWaveBars(wave));
+}
+
+function startVoiceTickLoop(audio, button, waveEl, durationEl, analyser, freqData) {
+    if (voicePlaybackRafId) {
+        cancelAnimationFrame(voicePlaybackRafId);
+        voicePlaybackRafId = 0;
+    }
+    const barEls = waveEl ? Array.from(waveEl.querySelectorAll("span")) : [];
+    const tickWave = () => {
+        if (currentVoiceAudio !== audio || audio.paused || audio.ended) {
+            voicePlaybackRafId = 0;
+            return;
+        }
+        const duration = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 1;
+        const progressPct = Math.min(100, Math.max(0, (audio.currentTime / duration) * 100));
+        updateVoiceWaveVisuals(waveEl, barEls, progressPct, analyser, freqData, true);
+        if (durationEl) {
+            durationEl.textContent = formatVoiceSeconds(audio.currentTime);
+        }
+        voicePlaybackRafId = requestAnimationFrame(tickWave);
+    };
+    if (button) {
+        button.textContent = "⏸";
+        button.setAttribute("aria-label", "Pause voice note");
+    }
+    if (waveEl) {
+        waveEl.classList.add("is-playing");
+    }
+    voicePlaybackRafId = requestAnimationFrame(tickWave);
+}
+
+async function ensureVoiceAudioLoaded(audioData, button, waveEl, durationEl) {
+    if (currentVoiceAudio && currentVoiceAudio.datasetSrc === audioData) {
+        if (activeVoiceNodes) {
+            activeVoiceNodes.button = button || activeVoiceNodes.button;
+            activeVoiceNodes.waveEl = waveEl || activeVoiceNodes.waveEl;
+            activeVoiceNodes.durationEl = durationEl || activeVoiceNodes.durationEl;
+        }
+        return currentVoiceAudio;
+    }
+
+    stopActiveVoicePlayback();
+    currentVoiceAudio = null;
+
+    const resolvedUrl = await resolveChunkedMediaUrl(audioData);
+    if (!resolvedUrl) return null;
+    const audio = new Audio(resolvedUrl);
+    audio.datasetSrc = audioData;
+    currentVoiceAudio = audio;
+
+    let sourceNode = null;
+    let analyser = null;
+    let freqData = null;
+
+    if (canAnalyzeVoiceUrl(resolvedUrl)) {
+        const audioCtx = unlockCompressionAudioContext();
+        if (audioCtx) {
+            try {
+                if (audioCtx.state === "suspended") {
+                    await audioCtx.resume().catch(() => {});
+                }
+                sourceNode = audioCtx.createMediaElementSource(audio);
+                analyser = audioCtx.createAnalyser();
+                analyser.fftSize = 128;
+                analyser.smoothingTimeConstant = 0.72;
+                freqData = new Uint8Array(analyser.frequencyBinCount);
+                sourceNode.connect(analyser);
+                analyser.connect(audioCtx.destination);
+            } catch {
+                try {
+                    sourceNode?.disconnect();
+                    analyser?.disconnect();
+                } catch {
+                    // Ignore fallback error
+                }
+                sourceNode = null;
+                analyser = null;
+                freqData = null;
+            }
+        }
+    }
+
+    activeVoiceNodes = { sourceNode, analyser, freqData, waveEl, button, durationEl };
+
+    audio.onended = () => {
+        if (currentVoiceAudio === audio) {
+            stopActiveVoicePlayback();
+            currentVoiceAudio = null;
+        }
+    };
+
+    audio.onerror = () => {
+        if (currentVoiceAudio === audio) {
+            stopActiveVoicePlayback();
+            currentVoiceAudio = null;
+        }
+    };
+
+    return audio;
+}
+
+async function seekVoiceWave(audioData, ratio, button, waveEl, durationEl) {
+    if (!audioData || !waveEl) return;
+    const clamped = Math.min(1, Math.max(0, ratio));
+    const barEls = Array.from(waveEl.querySelectorAll("span"));
+    updateVoiceWaveVisuals(waveEl, barEls, clamped * 100, null, null, false);
+
     try {
-        const resolvedUrl = await resolveChunkedMediaUrl(audioData);
-        if (!resolvedUrl) return;
-        const audio = new Audio(resolvedUrl);
-        audio.datasetSrc = audioData;
-        currentVoiceAudio = audio;
-        if (button) button.textContent = "⏸";
-        audio.onended = () => {
-            if (button) button.textContent = "▶";
-            if (currentVoiceAudio === audio) {
-                currentVoiceAudio = null;
+        const audio = await ensureVoiceAudioLoaded(audioData, button, waveEl, durationEl);
+        if (!audio) return;
+        const applySeek = () => {
+            if (Number.isFinite(audio.duration) && audio.duration > 0) {
+                audio.currentTime = clamped * audio.duration;
+                if (durationEl) {
+                    durationEl.textContent = formatVoiceSeconds(audio.currentTime);
+                }
             }
         };
-        await audio.play();
+        if (audio.readyState >= 1) {
+            applySeek();
+        } else {
+            audio.addEventListener("loadedmetadata", applySeek, { once: true });
+        }
+        updateVoiceWaveVisuals(
+            waveEl,
+            barEls,
+            clamped * 100,
+            activeVoiceNodes?.analyser || null,
+            activeVoiceNodes?.freqData || null,
+            !audio.paused
+        );
     } catch {
-        if (button) button.textContent = "▶";
+        // Ignore seek failure
+    }
+}
+
+async function playVoiceMessage(audioData, button, waveElArg = null, durationElArg = null) {
+    if (!audioData) return;
+    const voiceBox = button?.closest(".voiceMessage");
+    const waveEl = waveElArg || voiceBox?.querySelector(".voiceWave") || null;
+    const durationEl = durationElArg || voiceBox?.querySelector(".voiceDuration") || null;
+
+    if (currentVoiceAudio && currentVoiceAudio.datasetSrc === audioData) {
+        if (!currentVoiceAudio.paused) {
+            pauseActiveVoicePlayback();
+            return;
+        }
+        try {
+            const audioCtx = unlockCompressionAudioContext();
+            if (audioCtx && audioCtx.state === "suspended") {
+                await audioCtx.resume().catch(() => {});
+            }
+            if (activeVoiceNodes) {
+                activeVoiceNodes.button = button || activeVoiceNodes.button;
+                activeVoiceNodes.waveEl = waveEl || activeVoiceNodes.waveEl;
+                activeVoiceNodes.durationEl = durationEl || activeVoiceNodes.durationEl;
+            }
+            await currentVoiceAudio.play();
+            startVoiceTickLoop(
+                currentVoiceAudio,
+                button,
+                waveEl,
+                durationEl,
+                activeVoiceNodes?.analyser || null,
+                activeVoiceNodes?.freqData || null
+            );
+        } catch {
+            stopActiveVoicePlayback();
+            currentVoiceAudio = null;
+        }
+        return;
+    }
+
+    try {
+        const audio = await ensureVoiceAudioLoaded(audioData, button, waveEl, durationEl);
+        if (!audio) return;
+        await audio.play();
+        startVoiceTickLoop(
+            audio,
+            button,
+            waveEl,
+            durationEl,
+            activeVoiceNodes?.analyser || null,
+            activeVoiceNodes?.freqData || null
+        );
+    } catch {
+        stopActiveVoicePlayback();
         currentVoiceAudio = null;
     }
 }
@@ -4464,6 +5047,7 @@ function subscribeToChat() {
                 username: adminInfo.username || ADMIN_USERNAME,
                 serialCode: adminInfo.serialCode || "AIZER-0001",
                 photo: adminInfo.photo || ADMIN_PHOTO,
+                isTyping: isAdminTyping,
                 status: isAdminTyping ? "typing..." : "Official Admin • Always here"
             };
         } else {
@@ -4479,6 +5063,7 @@ function subscribeToChat() {
                 username: pInfo.username || "",
                 serialCode: pInfo.serialCode || "",
                 photo: pInfo.photo || `https://ui-avatars.com/api/?name=${encodeURIComponent(pInfo.name || "User")}&background=2563EB&color=fff`,
+                isTyping: isPartnerTyping,
                 status: isPartnerTyping ? "typing..." : (isPartnerInside ? "Online • Inside chat" : "Online")
             };
         }
@@ -4496,16 +5081,27 @@ function subscribeToChat() {
         orderBy("createdAtMs", "asc")
     );
 
-    messagesUnsub = registerSnapshotCleanup(onSnapshot(qMsgs, (snapshot) => {
+    messagesUnsub = registerSnapshotCleanup(onSnapshot(qMsgs, { includeMetadataChanges: true }, (snapshot) => {
         const list = [];
         const toMarkRead = [];
         const serverIds = new Set();
 
         snapshot.forEach((docSnap) => {
             const data = docSnap.data();
-            const msg = { id: docSnap.id, ...data };
+            const isPendingWrite = Boolean(docSnap.metadata?.hasPendingWrites);
+            const msg = { id: docSnap.id, ...data, ...(isPendingWrite ? { _pending: true } : {}) };
             list.push(msg);
             serverIds.add(docSnap.id);
+
+            if (!isPendingWrite) {
+                const t = pendingWriteTimers.get(docSnap.id);
+                if (t) {
+                    clearTimeout(t);
+                    pendingWriteTimers.delete(docSnap.id);
+                }
+                pendingOptimisticMessages.delete(docSnap.id);
+                failedOptimisticMessages.delete(docSnap.id);
+            }
 
             if (data.senderId !== currentUser.uid && (!data.read || !data.delivered)) {
                 toMarkRead.push(docSnap);
@@ -4520,6 +5116,12 @@ function subscribeToChat() {
                 list.push(entry.msg);
             }
         });
+        failedOptimisticMessages.forEach((entry, id) => {
+            if (!serverIds.has(id) && entry.targetChatId === chatId) {
+                const existing = chatHistory.find((m) => m.id === id);
+                if (existing) list.push({ ...existing, _pending: false, _failed: true });
+            }
+        });
         list.sort((a, b) => Number(a.createdAtMs || 0) - Number(b.createdAtMs || 0));
 
         const wasNearBottom = isMessagesNearBottom();
@@ -4530,6 +5132,28 @@ function subscribeToChat() {
         const sentNewByMe = newlyArrived.some((m) => isSentByMe(m));
         const shouldAutoScroll = !hasInitialMessagesLoaded || sentNewByMe || wasNearBottom;
 
+        // Detect newly added or incremented reactions after initial load
+        const nextReactionCounts = new Map();
+        list.forEach((m) => {
+            if (!m?.id || !m.reactions) return;
+            Object.keys(m.reactions).forEach((emoji) => {
+                const count = Array.isArray(m.reactions[emoji])
+                    ? m.reactions[emoji].length
+                    : Number(m.reactions[emoji] || 0);
+                if (count <= 0) return;
+                const key = getReactionAnimKey(m.id, emoji);
+                nextReactionCounts.set(key, count);
+                if (hasInitialMessagesLoaded) {
+                    const prevCount = previousReactionCounts.get(key) || 0;
+                    if (count > prevCount) {
+                        markReactionPopIn(m.id, emoji);
+                    }
+                }
+            });
+        });
+        previousReactionCounts.clear();
+        nextReactionCounts.forEach((v, k) => previousReactionCounts.set(k, v));
+
         knownMessageIds = new Set(list.map((m) => m.id));
         chatHistory = list;
 
@@ -4538,13 +5162,14 @@ function subscribeToChat() {
             preserveScroll: shouldAutoScroll ? null : prevScrollTop
         });
 
-        if (!hasInitialMessagesLoaded || sentNewByMe || wasNearBottom) {
+        if (!hasInitialMessagesLoaded || sentNewByMe || (wasNearBottom && !document.hidden)) {
             pendingNewMessagesCount = 0;
         } else if (newlyArrived.length > 0) {
             pendingNewMessagesCount += newlyArrived.length;
         }
         hasInitialMessagesLoaded = true;
         updateNewMessagesFab();
+        updateNetworkStatusBanner();
 
         if (toMarkRead.length > 0 || (chatMeta?.unreadCount && chatMeta.unreadCount[currentUser.uid] > 0)) {
             markMessagesRead(toMarkRead);
@@ -4612,7 +5237,12 @@ async function initChat() {
 
     window.addEventListener("pagehide", () => syncActiveInChat(false));
     document.addEventListener("visibilitychange", () => {
-        syncActiveInChat(document.visibilityState === "visible");
+        const visible = document.visibilityState === "visible";
+        syncActiveInChat(visible);
+        if (visible && isMessagesNearBottom()) {
+            pendingNewMessagesCount = 0;
+            updateNewMessagesFab();
+        }
     });
 
     subscribeToChat();

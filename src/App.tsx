@@ -5,6 +5,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   Camera,
   Check,
@@ -13,6 +14,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Clock,
   Download,
   Eye,
   FileText,
@@ -32,6 +34,7 @@ import {
   Square,
   Video,
   Volume2,
+  WifiOff,
   X,
 } from 'lucide-react';
 
@@ -70,6 +73,7 @@ interface ChatMessage {
   deliveredAtMs?: number;
   read?: boolean;
   readAtMs?: number;
+  deliveryStatus?: 'pending' | 'sent' | 'delivered' | 'read' | 'failed';
   replyTo?: ReplyQuote;
   imageUrl?: string;
   videoUrl?: string;
@@ -209,6 +213,19 @@ function formatVideoDuration(seconds: number): string {
 }
 
 const VOICE_WAVEFORM_HEIGHTS = [10, 18, 13, 24, 19, 12, 22, 26, 15, 20, 14, 23, 17, 11];
+const VOICE_BAR_MIN_PX = 5;
+const VOICE_BAR_MAX_PX = 28;
+
+function canAnalyzeAudioUrl(url: string): boolean {
+  if (!url) return false;
+  if (url.startsWith('data:') || url.startsWith('blob:')) return true;
+  if (typeof window === 'undefined') return false;
+  try {
+    return new URL(url, window.location.href).origin === window.location.origin;
+  } catch {
+    return false;
+  }
+}
 
 function blobToPlayableAudioUrl(blob: Blob): Promise<string> {
   return new Promise((resolve) => {
@@ -911,6 +928,44 @@ function readStoredMode(): ChatMode {
   }
 }
 
+function MessageStatusIcon({
+  msg,
+  onRetry,
+}: {
+  msg: ChatMessage;
+  onRetry?: (id: string) => void;
+}) {
+  if (msg.deliveryStatus === 'failed') {
+    return (
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onRetry?.(msg.id);
+        }}
+        title="Not sent due to poor network — tap to retry"
+        aria-label="Retry sending message"
+        className="inline-flex items-center gap-0.5 ml-0.5 px-1.5 py-[1px] rounded-full bg-amber-500/30 hover:bg-amber-500/45 text-amber-200 text-[9.5px] font-bold leading-tight cursor-pointer transition"
+      >
+        <AlertCircle className="w-2.5 h-2.5 shrink-0" />
+        <span>Retry</span>
+      </button>
+    );
+  }
+  if (msg.deliveryStatus === 'pending') {
+    return (
+      <Clock
+        className="w-[10.5px] h-[10.5px] shrink-0 text-white/75 animate-pulse"
+        aria-label="Waiting for network — not sent yet"
+      />
+    );
+  }
+  if (msg.deliveryStatus === 'sent' && !msg.delivered && !msg.read) {
+    return <Check className="w-[11px] h-[11px] shrink-0 text-white/90" aria-label="Sent" />;
+  }
+  return <DoubleTickIcon read={msg.read} />;
+}
+
 function DoubleTickIcon({ read }: { read?: boolean }) {
   return (
     <svg
@@ -992,6 +1047,24 @@ export default function App() {
   const [wallpaper, setWallpaper] = useState<WallpaperConfig>(() => readStoredWallpaper());
   const [wallpaperModalOpen, setWallpaperModalOpen] = useState(false);
   const [pendingNewMessages, setPendingNewMessages] = useState(0);
+  const [audioCurrentTimeMap, setAudioCurrentTimeMap] = useState<Record<string, number>>({});
+  const [scrubbingMsgId, setScrubbingMsgId] = useState<string | null>(null);
+  const [partnerTyping, setPartnerTyping] = useState(false);
+  const [reactionPopCounts, setReactionPopCounts] = useState<Record<string, number>>({});
+  const [storageGuideDismissed, setStorageGuideDismissed] = useState(false);
+  const [networkState, setNetworkState] = useState<'online' | 'slow' | 'offline'>(() => {
+    if (typeof navigator === 'undefined') return 'online';
+    if (!navigator.onLine) return 'offline';
+    const conn = (navigator as Navigator & { connection?: { effectiveType?: string; downlink?: number } }).connection;
+    if (conn) {
+      const t = String(conn.effectiveType || '').toLowerCase();
+      if (t === 'slow-2g' || t === '2g' || (typeof conn.downlink === 'number' && conn.downlink > 0 && conn.downlink < 0.35)) {
+        return 'slow';
+      }
+    }
+    return 'online';
+  });
+  const [reconnectingFlash, setReconnectingFlash] = useState(false);
 
   const messagesContainerRef = useRef<HTMLElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -1012,7 +1085,14 @@ export default function App() {
   const audioStreamRef = useRef<MediaStream | null>(null);
   const recordingStartRef = useRef<number>(0);
   const recordingIntervalRef = useRef<number | null>(null);
-  const voiceAudioPlayerRef = useRef<{ msgId: string; audio: HTMLAudioElement } | null>(null);
+  const voiceAudioPlayerRef = useRef<{
+    msgId: string;
+    audio: HTMLAudioElement;
+    sourceNode: MediaElementAudioSourceNode | null;
+    analyser: AnalyserNode | null;
+    freqData: Uint8Array<ArrayBuffer> | null;
+  } | null>(null);
+  const voiceBarRefs = useRef<Record<string, (HTMLSpanElement | null)[]>>({});
   const playbackRafRef = useRef<number | null>(null);
 
   // Release active microphone or voice playback resources on unmount
@@ -1036,7 +1116,13 @@ export default function App() {
       audioStreamRef.current?.getTracks().forEach((track) => track.stop());
       audioStreamRef.current = null;
       if (voiceAudioPlayerRef.current) {
-        voiceAudioPlayerRef.current.audio.pause();
+        try {
+          voiceAudioPlayerRef.current.audio.pause();
+          voiceAudioPlayerRef.current.sourceNode?.disconnect();
+          voiceAudioPlayerRef.current.analyser?.disconnect();
+        } catch {
+          // Ignore audio graph cleanup failure
+        }
         voiceAudioPlayerRef.current = null;
       }
     };
@@ -1069,6 +1155,59 @@ export default function App() {
     isNearBottomRef.current = true;
     setPendingNewMessages(0);
   };
+
+  // Sync unread badge in document title
+  useEffect(() => {
+    document.title = pendingNewMessages > 0 ? `(${pendingNewMessages > 99 ? '99+' : pendingNewMessages}) AizerChat` : 'AizerChat';
+    return () => {
+      document.title = 'AizerChat';
+    };
+  }, [pendingNewMessages]);
+
+  // Monitor online / offline / poor network connectivity and auto-flush pending messages
+  useEffect(() => {
+    const checkConnection = () => {
+      if (!navigator.onLine) {
+        setNetworkState('offline');
+        return;
+      }
+      const conn = (navigator as Navigator & { connection?: { effectiveType?: string; downlink?: number } }).connection;
+      const t = String(conn?.effectiveType || '').toLowerCase();
+      const slow = t === 'slow-2g' || t === '2g' || (typeof conn?.downlink === 'number' && conn.downlink > 0 && conn.downlink < 0.35);
+      setNetworkState(slow ? 'slow' : 'online');
+    };
+
+    const handleOffline = () => {
+      setReconnectingFlash(false);
+      setNetworkState('offline');
+    };
+
+    const handleOnline = () => {
+      checkConnection();
+      setMessages((prev) => {
+        const hasUnsent = prev.some((m) => m.deliveryStatus === 'pending' || m.deliveryStatus === 'failed');
+        if (!hasUnsent) return prev;
+        setReconnectingFlash(true);
+        window.setTimeout(() => setReconnectingFlash(false), 2600);
+        const now = Date.now();
+        return prev.map((m) =>
+          m.deliveryStatus === 'pending' || m.deliveryStatus === 'failed'
+            ? { ...m, deliveryStatus: 'delivered', delivered: true, deliveredAtMs: now }
+            : m
+        );
+      });
+    };
+
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    const conn = (navigator as Navigator & { connection?: EventTarget }).connection;
+    conn?.addEventListener?.('change', checkConnection);
+    return () => {
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+      conn?.removeEventListener?.('change', checkConnection);
+    };
+  }, []);
 
   // Scroll to bottom only when near bottom or sending own message; otherwise show New Messages FAB
   useEffect(() => {
@@ -1262,6 +1401,8 @@ export default function App() {
     }
 
     const nowMs = Date.now();
+    const isOffline = typeof navigator !== 'undefined' && (!navigator.onLine || networkState === 'offline');
+    const isSlow = networkState === 'slow';
     const newMessage: ChatMessage = {
       id: `msg-${nowMs}`,
       sender: 'me',
@@ -1269,9 +1410,10 @@ export default function App() {
       mode: currentMode,
       timestamp: formatCurrentTime(),
       sentAtMs: nowMs,
-      delivered: true,
-      deliveredAtMs: nowMs + 700,
+      delivered: !isOffline && !isSlow,
+      deliveredAtMs: !isOffline && !isSlow ? nowMs + 700 : undefined,
       read: false,
+      deliveryStatus: isOffline ? 'pending' : isSlow ? 'pending' : 'delivered',
       ...(replyQuote ? { replyTo: replyQuote } : {}),
     };
 
@@ -1279,6 +1421,39 @@ export default function App() {
     setDraft('');
     setReplyingTo(null);
     textareaRef.current?.focus();
+
+    if (isSlow && !isOffline) {
+      window.setTimeout(() => {
+        if (!navigator.onLine) return;
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === newMessage.id && m.deliveryStatus === 'pending'
+              ? { ...m, deliveryStatus: 'delivered', delivered: true, deliveredAtMs: Date.now() }
+              : m
+          )
+        );
+      }, 2800);
+    } else if (!isOffline) {
+      setPartnerTyping(true);
+      window.setTimeout(() => setPartnerTyping(false), 2600);
+    }
+  };
+
+  const handleRetryMessage = (msgId: string) => {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      showMediaNotice('Still offline — message will send once connected.');
+      return;
+    }
+    setMessages((prev) =>
+      prev.map((m) => (m.id === msgId ? { ...m, deliveryStatus: 'pending' } : m))
+    );
+    window.setTimeout(() => {
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === msgId ? { ...m, deliveryStatus: 'delivered', delivered: true, deliveredAtMs: Date.now() } : m
+        )
+      );
+    }, 650);
   };
 
   const handleComposerKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1426,6 +1601,74 @@ export default function App() {
     }
   };
 
+  const resetVoiceBarHeights = (msgId: string) => {
+    const bars = voiceBarRefs.current[msgId];
+    if (!bars) return;
+    for (let i = 0; i < VOICE_WAVEFORM_HEIGHTS.length; i += 1) {
+      const bar = bars[i];
+      if (bar) {
+        bar.style.height = `${VOICE_WAVEFORM_HEIGHTS[i]}px`;
+      }
+    }
+  };
+
+  const updateVoiceBarFrequencies = (
+    msgId: string,
+    analyser: AnalyserNode | null,
+    freqData: Uint8Array<ArrayBuffer> | null
+  ) => {
+    const bars = voiceBarRefs.current[msgId];
+    if (!bars || !analyser || !freqData) return;
+
+    analyser.getByteFrequencyData(freqData);
+    const barCount = VOICE_WAVEFORM_HEIGHTS.length;
+    // Focus on the active speech frequency range (~80 Hz – ~7 kHz) across fftSize 128 bins
+    const usableBins = Math.max(barCount, Math.min(freqData.length, 40));
+
+    for (let i = 0; i < barCount; i += 1) {
+      const bar = bars[i];
+      if (!bar) continue;
+
+      const startBin = Math.floor((i / barCount) * usableBins);
+      const endBin = Math.max(startBin + 1, Math.floor(((i + 1) / barCount) * usableBins));
+      let sum = 0;
+      for (let b = startBin; b < endBin && b < freqData.length; b += 1) {
+        sum += freqData[b];
+      }
+      const avgNorm = sum / ((endBin - startBin) * 255);
+      // Slight gentle boost for quieter mid/high speech harmonics
+      const shaped = Math.min(1, Math.pow(avgNorm * (1 + i * 0.03), 0.78));
+      const baseHeight = VOICE_WAVEFORM_HEIGHTS[i];
+      const liveHeight = Math.round(
+        VOICE_BAR_MIN_PX + shaped * (VOICE_BAR_MAX_PX - VOICE_BAR_MIN_PX)
+      );
+      const blended = Math.max(VOICE_BAR_MIN_PX, Math.min(VOICE_BAR_MAX_PX, Math.round(baseHeight * 0.25 + liveHeight * 0.75)));
+      bar.style.height = `${blended}px`;
+    }
+  };
+
+  const cleanupVoicePlayer = (resetProgress = false) => {
+    stopPlaybackProgressLoop();
+    const current = voiceAudioPlayerRef.current;
+    if (!current) return;
+    resetVoiceBarHeights(current.msgId);
+    try {
+      current.audio.pause();
+      if (resetProgress) {
+        current.audio.currentTime = 0;
+      }
+      current.sourceNode?.disconnect();
+      current.analyser?.disconnect();
+    } catch {
+      // Ignore cleanup errors
+    }
+    if (resetProgress) {
+      setAudioProgressMap((prev) => ({ ...prev, [current.msgId]: 0 }));
+      setAudioCurrentTimeMap((prev) => ({ ...prev, [current.msgId]: 0 }));
+    }
+    voiceAudioPlayerRef.current = null;
+  };
+
   const stopPlaybackProgressLoop = () => {
     if (playbackRafRef.current !== null) {
       window.cancelAnimationFrame(playbackRafRef.current);
@@ -1444,6 +1687,11 @@ export default function App() {
       if (Math.abs(prevPct - pct) < 0.25) return prev;
       return { ...prev, [msgId]: pct };
     });
+    setAudioCurrentTimeMap((prev) => {
+      const cur = Math.floor(audio.currentTime);
+      if (prev[msgId] === cur) return prev;
+      return { ...prev, [msgId]: cur };
+    });
   };
 
   const startPlaybackProgressLoop = (
@@ -1453,18 +1701,130 @@ export default function App() {
   ) => {
     stopPlaybackProgressLoop();
     const tick = () => {
-      if (!voiceAudioPlayerRef.current || voiceAudioPlayerRef.current.msgId !== msgId) {
+      const active = voiceAudioPlayerRef.current;
+      if (!active || active.msgId !== msgId) {
         playbackRafRef.current = null;
         return;
       }
       if (audio.paused || audio.ended) {
         playbackRafRef.current = null;
+        resetVoiceBarHeights(msgId);
         return;
       }
       syncPlaybackProgress(msgId, audio, fallbackDurationSec);
+      updateVoiceBarFrequencies(msgId, active.analyser, active.freqData);
       playbackRafRef.current = window.requestAnimationFrame(tick);
     };
     playbackRafRef.current = window.requestAnimationFrame(tick);
+  };
+
+  const ensureVoiceAudioPlayer = (msg: ChatMessage) => {
+    if (!msg.audioUrl) return null;
+    const current = voiceAudioPlayerRef.current;
+    if (current && current.msgId === msg.id) return current;
+
+    if (current) {
+      cleanupVoicePlayer(true);
+    }
+
+    const audio = new Audio(msg.audioUrl);
+    let sourceNode: MediaElementAudioSourceNode | null = null;
+    let analyser: AnalyserNode | null = null;
+    let freqData: Uint8Array<ArrayBuffer> | null = null;
+
+    if (canAnalyzeAudioUrl(msg.audioUrl)) {
+      const audioCtx = getReactAudioContext();
+      if (audioCtx) {
+        try {
+          if (audioCtx.state === 'suspended') {
+            audioCtx.resume().catch(() => {});
+          }
+          sourceNode = audioCtx.createMediaElementSource(audio);
+          analyser = audioCtx.createAnalyser();
+          analyser.fftSize = 128;
+          analyser.smoothingTimeConstant = 0.72;
+          freqData = new Uint8Array(analyser.frequencyBinCount);
+          sourceNode.connect(analyser);
+          analyser.connect(audioCtx.destination);
+        } catch {
+          try {
+            sourceNode?.disconnect();
+            analyser?.disconnect();
+          } catch {
+            // Ignore audio graph fallback cleanup
+          }
+          sourceNode = null;
+          analyser = null;
+          freqData = null;
+        }
+      }
+    }
+
+    const player = { msgId: msg.id, audio, sourceNode, analyser, freqData };
+    voiceAudioPlayerRef.current = player;
+
+    audio.ontimeupdate = () => {
+      syncPlaybackProgress(msg.id, audio, msg.audioDurationSec || 1);
+    };
+
+    audio.onended = () => {
+      stopPlaybackProgressLoop();
+      resetVoiceBarHeights(msg.id);
+      setPlayingAudioMsgId((prev) => (prev === msg.id ? null : prev));
+      setAudioProgressMap((prev) => ({ ...prev, [msg.id]: 0 }));
+      setAudioCurrentTimeMap((prev) => ({ ...prev, [msg.id]: 0 }));
+      if (voiceAudioPlayerRef.current?.msgId === msg.id) {
+        try {
+          voiceAudioPlayerRef.current.sourceNode?.disconnect();
+          voiceAudioPlayerRef.current.analyser?.disconnect();
+        } catch {
+          // Ignore cleanup errors
+        }
+        voiceAudioPlayerRef.current = null;
+      }
+    };
+
+    audio.onerror = () => {
+      stopPlaybackProgressLoop();
+      resetVoiceBarHeights(msg.id);
+      setPlayingAudioMsgId((prev) => (prev === msg.id ? null : prev));
+      if (voiceAudioPlayerRef.current?.msgId === msg.id) {
+        try {
+          voiceAudioPlayerRef.current.sourceNode?.disconnect();
+          voiceAudioPlayerRef.current.analyser?.disconnect();
+        } catch {
+          // Ignore cleanup errors
+        }
+        voiceAudioPlayerRef.current = null;
+      }
+      showMediaNotice('Unable to play this voice note.');
+    };
+
+    return player;
+  };
+
+  const seekVoiceNote = (msg: ChatMessage, ratio: number) => {
+    if (!msg.audioUrl) return;
+    const clamped = Math.min(1, Math.max(0, ratio));
+    const pct = clamped * 100;
+    setAudioProgressMap((prev) => ({ ...prev, [msg.id]: pct }));
+    const player = ensureVoiceAudioPlayer(msg);
+    if (!player) return;
+    const applySeek = () => {
+      const dur =
+        Number.isFinite(player.audio.duration) && player.audio.duration > 0
+          ? player.audio.duration
+          : msg.audioDurationSec || 0;
+      if (dur > 0) {
+        player.audio.currentTime = clamped * dur;
+        setAudioCurrentTimeMap((prev) => ({ ...prev, [msg.id]: Math.floor(clamped * dur) }));
+      }
+    };
+    if (player.audio.readyState >= 1) {
+      applySeek();
+    } else {
+      player.audio.addEventListener('loadedmetadata', applySeek, { once: true });
+    }
   };
 
   const toggleVoicePlayback = (msg: ChatMessage) => {
@@ -1475,8 +1835,13 @@ export default function App() {
       if (!current.audio.paused) {
         current.audio.pause();
         stopPlaybackProgressLoop();
+        resetVoiceBarHeights(msg.id);
         setPlayingAudioMsgId(null);
       } else {
+        const audioCtx = getReactAudioContext();
+        if (audioCtx && audioCtx.state === 'suspended') {
+          audioCtx.resume().catch(() => {});
+        }
         current.audio
           .play()
           .then(() => {
@@ -1485,53 +1850,25 @@ export default function App() {
           })
           .catch(() => {
             stopPlaybackProgressLoop();
+            resetVoiceBarHeights(msg.id);
             setPlayingAudioMsgId(null);
           });
       }
       return;
     }
 
-    if (current) {
-      stopPlaybackProgressLoop();
-      current.audio.pause();
-      current.audio.currentTime = 0;
-      setAudioProgressMap((prev) => ({ ...prev, [current.msgId]: 0 }));
-      voiceAudioPlayerRef.current = null;
-    }
-
-    const audio = new Audio(msg.audioUrl);
-    voiceAudioPlayerRef.current = { msgId: msg.id, audio };
-
-    audio.ontimeupdate = () => {
-      syncPlaybackProgress(msg.id, audio, msg.audioDurationSec || 1);
-    };
-
-    audio.onended = () => {
-      stopPlaybackProgressLoop();
-      setPlayingAudioMsgId((prev) => (prev === msg.id ? null : prev));
-      setAudioProgressMap((prev) => ({ ...prev, [msg.id]: 0 }));
-      if (voiceAudioPlayerRef.current?.msgId === msg.id) {
-        voiceAudioPlayerRef.current = null;
-      }
-    };
-
-    audio.onerror = () => {
-      stopPlaybackProgressLoop();
-      setPlayingAudioMsgId((prev) => (prev === msg.id ? null : prev));
-      if (voiceAudioPlayerRef.current?.msgId === msg.id) {
-        voiceAudioPlayerRef.current = null;
-      }
-      showMediaNotice('Unable to play this voice note.');
-    };
+    const player = ensureVoiceAudioPlayer(msg);
+    if (!player) return;
 
     setPlayingAudioMsgId(msg.id);
-    audio
+    player.audio
       .play()
       .then(() => {
-        startPlaybackProgressLoop(msg.id, audio, msg.audioDurationSec || 1);
+        startPlaybackProgressLoop(msg.id, player.audio, msg.audioDurationSec || 1);
       })
       .catch(() => {
         stopPlaybackProgressLoop();
+        resetVoiceBarHeights(msg.id);
         setPlayingAudioMsgId(null);
         showMediaNotice('Unable to play this voice note.');
       });
@@ -1860,6 +2197,12 @@ export default function App() {
   };
 
   const toggleReaction = (messageId: string, emoji: string) => {
+    const targetMsg = messages.find((m) => m.id === messageId);
+    const isAdding = !targetMsg?.reactions?.[emoji]?.byMe;
+    if (isAdding) {
+      const key = `${messageId}::${emoji}`;
+      setReactionPopCounts((prev) => ({ ...prev, [key]: (prev[key] || 0) + 1 }));
+    }
     setMessages((prev) =>
       prev.map((msg) => {
         if (msg.id !== messageId) return msg;
@@ -2006,13 +2349,31 @@ export default function App() {
             onClick={() => setProfileOpen(true)}
             className="flex-1 min-w-0 flex flex-col justify-center gap-[1px] text-left cursor-pointer focus-visible:outline-none"
           >
-            <span className="text-[16px] font-bold leading-[1.2] text-white truncate">Yaw</span>
+            <span className="flex items-center gap-1.5 min-w-0">
+              <span className="text-[16px] font-bold leading-[1.2] text-white truncate">Yaw</span>
+              {pendingNewMessages > 0 && (
+                <span
+                  aria-label={`${pendingNewMessages} unread messages`}
+                  className={`min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold leading-[18px] text-center tabular-nums shrink-0 ${
+                    sendMode === 'text' ? 'bg-[#25D366] text-[#07131A]' : 'bg-[#2A7FFF] text-white'
+                  }`}
+                >
+                  {pendingNewMessages > 99 ? '99+' : pendingNewMessages}
+                </span>
+              )}
+            </span>
             <span
               className={`text-[11.5px] leading-[1.2] truncate ${
-                sendMode === 'text' ? 'text-[#25D366]' : 'text-[#3B9BFF]'
+                partnerTyping
+                  ? sendMode === 'text'
+                    ? 'text-[#25D366] font-semibold'
+                    : 'text-[#3B9BFF] font-semibold'
+                  : sendMode === 'text'
+                  ? 'text-[#25D366]'
+                  : 'text-[#3B9BFF]'
               }`}
             >
-              Online
+              {partnerTyping ? 'typing...' : 'Online'}
             </span>
           </button>
 
@@ -2079,6 +2440,51 @@ export default function App() {
         {backNotice && (
           <div className="bg-[#141C23] border-b border-white/[0.08] px-4 py-1.5 text-center text-xs text-[#8E9BA3]">
             Viewing standalone chat screen
+          </div>
+        )}
+
+        {/* POOR NETWORK / PENDING SEND BANNER */}
+        {(reconnectingFlash ||
+          networkState !== 'online' ||
+          messages.some((m) => m.deliveryStatus === 'pending' || m.deliveryStatus === 'failed')) && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={`shrink-0 flex items-center justify-center gap-2 px-3.5 py-1.5 border-b text-[11.5px] font-semibold z-15 ${
+              reconnectingFlash
+                ? 'bg-emerald-950/90 border-emerald-500/35 text-emerald-200'
+                : networkState === 'offline'
+                ? 'bg-red-950/90 border-red-500/35 text-red-200'
+                : 'bg-amber-950/90 border-amber-500/35 text-amber-100'
+            }`}
+          >
+            {reconnectingFlash ? (
+              <>
+                <Check className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">Back online — pending messages sent</span>
+              </>
+            ) : networkState === 'offline' ? (
+              <>
+                <WifiOff className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">
+                  {(() => {
+                    const unsent = messages.filter((m) => m.deliveryStatus === 'pending' || m.deliveryStatus === 'failed').length;
+                    return unsent > 0
+                      ? `No internet — ${unsent} message${unsent === 1 ? " hasn't" : "s haven't"} sent yet`
+                      : "Offline — messages will send once you're back online";
+                  })()}
+                </span>
+              </>
+            ) : (
+              <>
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 text-amber-300" />
+                <span className="truncate">
+                  {messages.some((m) => m.deliveryStatus === 'pending' || m.deliveryStatus === 'failed')
+                    ? 'Poor network — your message has not been sent yet'
+                    : 'Slow connection — sending may take a moment'}
+                </span>
+              </>
+            )}
           </div>
         )}
 
@@ -2274,7 +2680,7 @@ export default function App() {
                         <span className="inline-flex items-center text-[10px] leading-none text-white/70 tabular-nums">
                           {msg.timestamp}
                         </span>
-                        {isMe && <DoubleTickIcon read={msg.read} />}
+                        {isMe && <MessageStatusIcon msg={msg} onRetry={handleRetryMessage} />}
                       </span>
                     </div>
                   ) : (
@@ -2484,10 +2890,50 @@ export default function App() {
                               <Play className="w-4 h-4 fill-current ml-0.5" />
                             )}
                           </button>
-                          <div className="flex-1 min-w-0 flex items-center gap-[3px] h-7">
+                          <div
+                            role="slider"
+                            aria-label="Seek voice note"
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            aria-valuenow={Math.round(audioProgressMap[msg.id] ?? 0)}
+                            tabIndex={0}
+                            onPointerDown={(e) => {
+                              e.stopPropagation();
+                              setScrubbingMsgId(msg.id);
+                              try {
+                                e.currentTarget.setPointerCapture(e.pointerId);
+                              } catch {
+                                // Ignore capture errors
+                              }
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              if (rect.width > 0) {
+                                seekVoiceNote(msg, (e.clientX - rect.left) / rect.width);
+                              }
+                            }}
+                            onPointerMove={(e) => {
+                              if (scrubbingMsgId !== msg.id) return;
+                              e.stopPropagation();
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              if (rect.width > 0) {
+                                seekVoiceNote(msg, (e.clientX - rect.left) / rect.width);
+                              }
+                            }}
+                            onPointerUp={(e) => {
+                              if (scrubbingMsgId !== msg.id) return;
+                              setScrubbingMsgId(null);
+                              try {
+                                e.currentTarget.releasePointerCapture(e.pointerId);
+                              } catch {
+                                // Ignore release errors
+                              }
+                            }}
+                            onPointerCancel={() => setScrubbingMsgId(null)}
+                            className="flex-1 min-w-0 flex items-center gap-[3px] h-7 cursor-pointer touch-none select-none py-0.5"
+                          >
                             {VOICE_WAVEFORM_HEIGHTS.map((heightPx, barIdx) => {
                               const progressPct = audioProgressMap[msg.id] ?? 0;
                               const isPlayingThis = playingAudioMsgId === msg.id;
+                              const isScrubbingThis = scrubbingMsgId === msg.id;
                               const barStart = (barIdx / VOICE_WAVEFORM_HEIGHTS.length) * 100;
                               const barEnd = ((barIdx + 1) / VOICE_WAVEFORM_HEIGHTS.length) * 100;
                               const isPlayed = progressPct >= barEnd;
@@ -2495,12 +2941,24 @@ export default function App() {
                                 isPlayingThis && progressPct >= barStart && progressPct < barEnd;
                               const activeColorClass =
                                 isMe && msg.mode === 'text'
-                                  ? 'bg-[#6EE7B7] shadow-[0_0_8px_rgba(110,231,183,0.65)] scale-y-115'
-                                  : 'bg-[#7DD3FC] shadow-[0_0_8px_rgba(125,211,252,0.65)] scale-y-115';
+                                  ? 'bg-[#6EE7B7] shadow-[0_0_8px_rgba(110,231,183,0.65)]'
+                                  : 'bg-[#7DD3FC] shadow-[0_0_8px_rgba(125,211,252,0.65)]';
                               return (
                                 <span
                                   key={`${msg.id}-wave-${barIdx}`}
-                                  className={`flex-1 rounded-full origin-center transition-all duration-150 ${
+                                  ref={(el) => {
+                                    if (!voiceBarRefs.current[msg.id]) {
+                                      voiceBarRefs.current[msg.id] = [];
+                                    }
+                                    voiceBarRefs.current[msg.id][barIdx] = el;
+                                  }}
+                                  className={`flex-1 rounded-full origin-center pointer-events-none ${
+                                    isScrubbingThis
+                                      ? 'transition-colors duration-75'
+                                      : isPlayingThis
+                                      ? 'transition-colors duration-150 will-change-[height]'
+                                      : 'transition-all duration-200'
+                                  } ${
                                     isActiveBar
                                       ? activeColorClass
                                       : isPlayed
@@ -2512,8 +2970,10 @@ export default function App() {
                               );
                             })}
                           </div>
-                          <span className="text-[11px] font-medium text-white/85 tabular-nums shrink-0">
-                            {msg.audioDuration || '0:00'}
+                          <span className="text-[11px] font-medium text-white/85 tabular-nums shrink-0 min-w-[30px] text-right">
+                            {(audioProgressMap[msg.id] ?? 0) > 0 && (audioCurrentTimeMap[msg.id] ?? 0) > 0
+                              ? formatVideoDuration(audioCurrentTimeMap[msg.id] ?? 0)
+                              : msg.audioDuration || '0:00'}
                           </span>
                         </div>
                       )}
@@ -2533,7 +2993,7 @@ export default function App() {
                               <span className="inline-flex items-center text-[10px] leading-none text-white/70 tabular-nums">
                                 {msg.timestamp}
                               </span>
-                              {isMe && <DoubleTickIcon read={msg.read} />}
+                              {isMe && <MessageStatusIcon msg={msg} onRetry={handleRetryMessage} />}
                             </span>
                           </div>
                         ) : (
@@ -2541,7 +3001,7 @@ export default function App() {
                             <span className="inline-flex items-center text-[10px] leading-none text-white/70 tabular-nums whitespace-nowrap">
                               {msg.timestamp}
                             </span>
-                            {isMe && <DoubleTickIcon read={msg.read} />}
+                            {isMe && <MessageStatusIcon msg={msg} onRetry={handleRetryMessage} />}
                           </div>
                         )
                       ) : (
@@ -2551,7 +3011,7 @@ export default function App() {
                             <span className="inline-flex items-center text-[10px] leading-none text-white/70 tabular-nums">
                               {msg.timestamp}
                             </span>
-                            {isMe && <DoubleTickIcon read={msg.read} />}
+                            {isMe && <MessageStatusIcon msg={msg} onRetry={handleRetryMessage} />}
                           </span>
                         </div>
                       )}
@@ -2560,24 +3020,27 @@ export default function App() {
 
                   {msg.reactions && Object.keys(msg.reactions).length > 0 && (
                     <div className="mt-1 flex flex-wrap gap-1">
-                      {Object.entries(msg.reactions).map(([emoji, info]) => (
-                        <button
-                          key={emoji}
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            toggleReaction(msg.id, emoji);
-                          }}
-                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[12px] leading-none border cursor-pointer transition ${
-                            info.byMe
-                              ? 'bg-black/30 border-white/40 text-white'
-                              : 'bg-black/20 border-white/20 text-white/95'
-                          }`}
-                        >
-                          <span>{emoji}</span>
-                          {info.count > 1 && <span className="text-[10px] tabular-nums">{info.count}</span>}
-                        </button>
-                      ))}
+                      {Object.entries(msg.reactions).map(([emoji, info]) => {
+                        const popKey = reactionPopCounts[`${msg.id}::${emoji}`] || 0;
+                        return (
+                          <button
+                            key={`${emoji}-${popKey}`}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleReaction(msg.id, emoji);
+                            }}
+                            className={`animate-reaction-pop inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[12px] leading-none border cursor-pointer transition hover:scale-105 active:scale-95 ${
+                              info.byMe
+                                ? 'bg-black/30 border-white/40 text-white'
+                                : 'bg-black/20 border-white/20 text-white/95'
+                            }`}
+                          >
+                            <span>{emoji}</span>
+                            {info.count > 1 && <span className="text-[10px] tabular-nums">{info.count}</span>}
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -2617,6 +3080,16 @@ export default function App() {
             </button>
           )}
         </div>
+
+        {/* POLISHED TYPING INDICATOR PILL */}
+        {partnerTyping && (
+          <div className="shrink-0 self-start mx-3.5 my-1.5 inline-flex items-center gap-1.5 h-7 px-3 rounded-full bg-[#141C23]/92 border border-white/10 shadow-[0_6px_18px_rgba(0,0,0,0.28)] text-[11.5px] font-medium text-slate-300 z-10">
+            <span className={`w-1.5 h-1.5 rounded-full animate-bounce ${sendMode === 'text' ? 'bg-[#25D366]' : 'bg-[#3B9BFF]'}`} />
+            <span className={`w-1.5 h-1.5 rounded-full animate-bounce [animation-delay:150ms] ${sendMode === 'text' ? 'bg-[#25D366]' : 'bg-[#3B9BFF]'}`} />
+            <span className={`w-1.5 h-1.5 rounded-full animate-bounce [animation-delay:300ms] ${sendMode === 'text' ? 'bg-[#25D366]' : 'bg-[#3B9BFF]'}`} />
+            <span className="ml-0.5 leading-none">Yaw is typing...</span>
+          </div>
+        )}
 
         {mediaNotice && (
           <div className="shrink-0 px-4 py-2 bg-[#141C23] border-t border-white/[0.09] text-center text-xs font-medium text-white">
@@ -3198,6 +3671,29 @@ export default function App() {
                   <p className="m-0 text-[11px] text-[#8E9BA3] tabular-nums">
                     {pendingPasteMedia.fileSize}
                   </p>
+                  <p className="m-0 mt-1 text-[10.5px] text-slate-400 leading-snug">
+                    Images: 20 MB • Videos: 35 MB (Firestore) / 200 MB with Cloud Storage
+                  </p>
+                  {!storageGuideDismissed &&
+                    pendingPasteMedia.items.some(
+                      (item) => item.kind === 'video' && (item.rawFile?.size ?? 0) > 35 * 1024 * 1024
+                    ) && (
+                      <div className="mt-1.5 flex items-start justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-500/12 border border-amber-400/30 text-[10.5px] text-amber-200 leading-snug">
+                        <span>
+                          Large video (&gt;35 MB): enable{' '}
+                          <strong className="text-white">Firebase Console → Build → Storage → Get started</strong>{' '}
+                          for full 200 MB cloud uploads.
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setStorageGuideDismissed(true)}
+                          aria-label="Dismiss storage guide"
+                          className="w-4 h-4 rounded-full bg-white/15 text-amber-100 text-[9px] shrink-0 flex items-center justify-center cursor-pointer"
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    )}
                 </div>
                 <button
                   type="button"

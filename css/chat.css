@@ -536,6 +536,112 @@ body.light-mode.dataMode .message.received{
     color:#FFFFFF;
 }
 
+.messageTicks.pending{
+    color:rgba(255,255,255,.78);
+    animation:pendingClockPulse 1.6s ease-in-out infinite;
+}
+
+@keyframes pendingClockPulse{
+    0%,100%{ opacity:.55; }
+    50%{ opacity:1; }
+}
+
+.messageRetryBtn{
+    display:inline-flex;
+    align-items:center;
+    gap:3px;
+    border:none;
+    border-radius:999px;
+    padding:1px 6px;
+    margin-left:3px;
+    background:rgba(245,158,11,.28);
+    color:#FDE68A;
+    font-size:10px;
+    font-weight:700;
+    line-height:1.4;
+    cursor:pointer;
+    transition:background .15s ease, transform .12s ease;
+}
+
+.messageRetryBtn:hover{
+    background:rgba(245,158,11,.42);
+}
+
+.messageRetryBtn:active{
+    transform:scale(.95);
+}
+
+/* =========================================
+   NETWORK STATUS / PENDING SEND BANNER
+========================================= */
+
+.networkStatusBanner{
+    flex-shrink:0;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    gap:7px;
+    padding:6px 14px;
+    background:rgba(120,53,15,.92);
+    border-bottom:1px solid rgba(251,191,36,.32);
+    color:#FEF3C7;
+    font-size:11.5px;
+    font-weight:600;
+    line-height:1.3;
+    z-index:17;
+    animation:networkBannerSlide .22s ease;
+}
+
+.networkStatusBanner[hidden]{
+    display:none;
+}
+
+.networkStatusBanner.is-offline{
+    background:rgba(127,29,29,.92);
+    border-bottom-color:rgba(248,113,113,.35);
+    color:#FEE2E2;
+}
+
+.networkStatusBanner.is-reconnecting{
+    background:rgba(6,78,59,.92);
+    border-bottom-color:rgba(52,211,153,.35);
+    color:#D1FAE5;
+}
+
+.networkStatusIcon{
+    font-size:12px;
+    flex-shrink:0;
+}
+
+.networkStatusText{
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+}
+
+@keyframes networkBannerSlide{
+    from{ opacity:0; transform:translateY(-6px); }
+    to{ opacity:1; transform:translateY(0); }
+}
+
+body.light-mode .networkStatusBanner{
+    background:#FEF3C7;
+    border-bottom-color:#FCD34D;
+    color:#92400E;
+}
+
+body.light-mode .networkStatusBanner.is-offline{
+    background:#FEE2E2;
+    border-bottom-color:#FCA5A5;
+    color:#991B1B;
+}
+
+body.light-mode .networkStatusBanner.is-reconnecting{
+    background:#D1FAE5;
+    border-bottom-color:#6EE7B7;
+    color:#065F46;
+}
+
 
 /* =========================================
    IMAGES
@@ -560,76 +666,74 @@ body.light-mode.dataMode .message.received{
 ========================================= */
 
 .typingIndicator{
-
     display:none;
-
     align-items:center;
-
-    gap:4px;
-
-    height:24px;
-
-    padding:0 16px;
-
-    color:var(--sub);
-
-    font-size:11px;
+    align-self:flex-start;
+    gap:5px;
+    height:28px;
+    margin:4px 14px 6px;
+    padding:0 12px;
+    border-radius:999px;
+    background:rgba(20,28,35,.92);
+    border:1px solid rgba(255,255,255,.10);
+    box-shadow:0 6px 18px rgba(0,0,0,.28);
+    color:#CBD5E1;
+    font-size:11.5px;
+    font-weight:500;
+    z-index:12;
 }
-
 
 .typingIndicator.show{
-
-    display:flex;
+    display:inline-flex;
+    animation:typingPillFade .2s ease;
 }
-
 
 .typingIndicator span{
-
     width:5px;
     height:5px;
-
     border-radius:50%;
-
-    background:var(--primary);
-
-    animation:typingDot 1s infinite;
+    background:#3B9BFF;
+    animation:typingDot 1.05s infinite ease-in-out;
 }
 
+body.textMode .typingIndicator span{
+    background:#25D366;
+}
 
 .typingIndicator span:nth-child(2){
-
-    animation-delay:.15s;
+    animation-delay:.16s;
 }
-
 
 .typingIndicator span:nth-child(3){
-
-    animation-delay:.3s;
+    animation-delay:.32s;
 }
-
 
 .typingIndicator label{
-
     margin-left:3px;
+    line-height:1;
 }
 
-
 @keyframes typingDot{
-
     0%,100%{
-
         transform:translateY(0);
-        opacity:.4;
-
+        opacity:.38;
     }
-
     50%{
-
         transform:translateY(-3px);
         opacity:1;
-
     }
+}
 
+@keyframes typingPillFade{
+    from{ opacity:0; transform:translateY(4px); }
+    to{ opacity:1; transform:translateY(0); }
+}
+
+body.light-mode .typingIndicator{
+    background:#FFFFFF;
+    border-color:#E5E7EB;
+    color:#334155;
+    box-shadow:0 6px 16px rgba(15,23,42,.08);
 }
 
 
@@ -2743,6 +2847,32 @@ body.dataMode .message .reactionBadge {
     color:#FFFFFF;
 }
 
+@keyframes reactionPillPopIn {
+    0% {
+        opacity:0;
+        transform:scale(0.55);
+    }
+    65% {
+        opacity:1;
+        transform:scale(1.14);
+    }
+    100% {
+        opacity:1;
+        transform:scale(1);
+    }
+}
+
+.reactionBadge.is-popping {
+    animation:reactionPillPopIn 260ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+    will-change:transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .reactionBadge.is-popping {
+        animation:none;
+    }
+}
+
 .smsQuotaBar {
     display:none;
     align-items:center;
@@ -3738,6 +3868,77 @@ body.light-mode .mediaUploadProgressTrack{
     background:#E5E7EB;
 }
 
+.uploadLimitsHint{
+    margin-top:4px;
+    font-size:10.5px;
+    line-height:1.35;
+    color:#94A3B8;
+}
+
+.uploadLimitsHint.is-warning{
+    color:#FBBF24;
+    font-weight:600;
+}
+
+body.light-mode .uploadLimitsHint{
+    color:#475569;
+}
+
+body.light-mode .uploadLimitsHint.is-warning{
+    color:#B45309;
+}
+
+.storageSetupGuide{
+    margin-top:2px;
+    display:flex;
+    align-items:flex-start;
+    justify-content:space-between;
+    gap:8px;
+    padding:6px 9px;
+    border-radius:10px;
+    background:rgba(245,158,11,.12);
+    border:1px solid rgba(251,191,36,.28);
+    color:#FDE68A;
+    font-size:11px;
+    line-height:1.35;
+}
+
+.storageSetupGuide[hidden]{
+    display:none;
+}
+
+.storageSetupGuideText strong{
+    color:#FFFFFF;
+    font-weight:700;
+}
+
+.storageSetupDismissBtn{
+    border:none;
+    width:20px;
+    height:20px;
+    border-radius:50%;
+    flex-shrink:0;
+    background:rgba(255,255,255,.12);
+    color:#FDE68A;
+    font-size:10px;
+    cursor:pointer;
+}
+
+body.light-mode .storageSetupGuide{
+    background:#FFFBEB;
+    border-color:#FCD34D;
+    color:#92400E;
+}
+
+body.light-mode .storageSetupGuideText strong{
+    color:#78350F;
+}
+
+body.light-mode .storageSetupDismissBtn{
+    background:#FDE68A;
+    color:#78350F;
+}
+
 /* =========================================
    MESSAGE INFO MODAL
 ========================================= */
@@ -3977,3 +4178,104 @@ body.light-mode .messageInfoTickIcon.is-read{
 body.light-mode .messageInfoRowTime{
     color:#4B5563;
 }
+
+/* =========================================
+   VOICE MESSAGE & REAL-TIME WAVEFORM
+========================================= */
+
+.voiceMessage{
+    display:flex;
+    align-items:center;
+    gap:10px;
+    min-width:210px;
+    padding:4px 4px 2px 0;
+}
+
+.voicePlayBtn{
+    width:36px;
+    height:36px;
+    border:none;
+    border-radius:50%;
+    background:rgba(255,255,255,.20);
+    color:#FFFFFF;
+    font-size:13px;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    flex-shrink:0;
+    cursor:pointer;
+    transition:background .15s ease, transform .12s ease;
+}
+
+.voicePlayBtn:hover{
+    background:rgba(255,255,255,.30);
+}
+
+.voicePlayBtn:active{
+    transform:scale(.94);
+}
+
+.voiceWave{
+    flex:1;
+    min-width:0;
+    height:28px;
+    display:flex;
+    align-items:center;
+    gap:3px;
+    cursor:pointer;
+    touch-action:none;
+    user-select:none;
+    padding:2px 0;
+}
+
+.voiceWave span{
+    flex:1;
+    border-radius:999px;
+    background:rgba(255,255,255,.30);
+    transition:height .2s ease, background-color .15s ease, box-shadow .15s ease;
+    pointer-events:none;
+}
+
+.voiceWave.is-playing span{
+    transition:background-color .15s ease, box-shadow .15s ease;
+    will-change:height;
+}
+
+.voiceWave.is-scrubbing span{
+    transition:background-color .06s linear;
+}
+
+.voiceWave span.is-played{
+    background:#FFFFFF;
+    box-shadow:0 0 4px rgba(255,255,255,.45);
+}
+
+.voiceWave span.is-active{
+    background:#7DD3FC;
+    box-shadow:0 0 8px rgba(125,211,252,.65);
+}
+
+.message.sent.textMessage .voiceWave span.is-active{
+    background:#6EE7B7;
+    box-shadow:0 0 8px rgba(110,231,183,.65);
+}
+
+.voiceDuration{
+    font-size:11px;
+    font-weight:500;
+    color:rgba(255,255,255,.85);
+    font-variant-numeric:tabular-nums;
+    flex-shrink:0;
+    min-width:30px;
+    text-align:right;
+}
+
+.contactStatus.is-typing{
+    color:#3B9BFF !important;
+    font-weight:600;
+}
+
+body.textMode .contactStatus.is-typing{
+    color:#25D366 !important;
+}
+
